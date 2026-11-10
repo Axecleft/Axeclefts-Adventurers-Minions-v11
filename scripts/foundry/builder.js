@@ -8,7 +8,7 @@
 import { syncXpTrait } from "./xp.js";
 import { derive } from "../core/plan.js";
 import * as R from "../core/rules.js";
-import { MOD, flagsOf, sourceOf, setSource } from "./catalog.js";
+import { MOD, flagsOf, sourceOf, setSource, skillTarget } from "./catalog.js";
 import { applySpells, applyGear } from "./extras.js";
 import { gestaltClassData, casterCopyData, gestaltCasters, psionicComponentData } from "./gestalt.js";
 import { variantClassData, applySpontaneous, applyFeatureOptions, syncCombatStyles } from "./variants.js";
@@ -57,8 +57,8 @@ async function featData(entry, choice) {
     data.name = choiceName(entry, choice);
   } else if (choice?.value && entry.choice?.kind === "skill") {
     const ch = foundry.utils.deepClone(data.system.changes ?? []);
-    const c = ch[entry.choice.change];
-    if (Array.isArray(c)) c[2] = choice.value; else if (c) c.subTarget = choice.value;
+    const c = ch[entry.choice.change], target = skillTarget(choice.value) || choice.value; // D35E's change target is "skill.hid"
+    if (Array.isArray(c)) c[2] = target; else if (c) c.subTarget = target;
     data.system.changes = ch;
     data.name = choiceName(entry, choice);
   } else if (choice?.value && entry.choice?.kind === "skills") {

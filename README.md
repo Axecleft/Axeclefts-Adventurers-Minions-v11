@@ -39,6 +39,31 @@ Each class follows its profile (data/profiles.json, modelled on the DMG's sample
 - **Changes** (Review) lists everything that will change; **Apply changes** writes only that. Gear, effects and class features stay; gear added on Equipment is added, and treasure can be rolled for the wealth the new levels bring.
 - A copy of the actor is made first, in the folder **A&M backups** (setting **Copy before an edit**).
 
+## Creature Builder
+**Build a creature** on the start page (or **Edit with the Creature Builder** in an NPC's right-click menu) builds monsters from racial Hit Dice and parts taken from the SRD bestiary, or your own. What it makes is a plain D35E NPC: it works without Axecleft's modules, and D35E's own **Advance** button advances it.
+
+- **Start** from a blank creature of a type (its Hit Dice, BAB, saves and skill points from D35E's Racial HD), or from any NPC: a world NPC is edited in place; a bestiary creature (or any compendium NPC, dropped on the window) is copied into a new one. A creature from the SRD gets the SRD's environment, organization, treasure, level adjustment and advancement where D35E's bestiary leaves them blank.
+- **A random creature:** roll one by CR (and type, size, climate and terrain if you like). It's made from real SRD creatures (a body plan from one near the CR, special abilities from related ones, Hit Dice moved to the CR) and opens in the builder to review, change or reroll.
+- **Hit Dice and abilities:** HD, hit die, BAB, saves, skill points, CR per HD and hit points, and the **advancement table** D35E's Advance reads (e.g. 4–6 HD Medium, 7–12 HD Large). Changing the HD across a size's range grows (or shrinks) the creature as D35E does: Str, Dex, Con, natural armor and CR. A score left blank is no score (undead Con, mindless Int).
+- **Templates:** half-fiend, celestial or fiendish creature, lich, vampire, zombie, skeleton, ghost and the rest: D35E's template classes (from its Templates compendium, any other compendium or your homebrew ones). D35E applies their changes and keeps their level at the creature's HD; remove one and its effects go.
+- **Attacks:** natural attacks typed as a Medium creature's dice, scaled to the creature's size by D35E (sizeRoll), primary or secondary, how many; the full attack is made for you. Special attacks from the SRD bestiary (Improved Grab, Poison, Breath Weapon, Constrict…).
+- **Defenses** (on the racial HD, as the SRD bestiary has them): natural armor, damage reduction, energy resistance, immunity and vulnerability, spell resistance, fortification, fast healing, regeneration and condition immunities.
+- **Special abilities:** some 550 special qualities and attacks mined from the SRD bestiary. Where creatures differ (Poison has dozens of versions), pick the version from the creature closest to yours. **Copy from a creature** takes any NPC's attacks and abilities, a non-SRD bestiary's too.
+- **Speeds and senses, spell-like abilities** (any spell or power, uses a day or at will, in the NPC's Spell-likes book), **feats and skills** (feats by HD, skill points and maximum ranks).
+- **Review** shows the builder's numbers, D35E's own for the creature as saved (with D35E's CR estimate), and the **similar SRD creatures** with their CRs (the SRD's way to set a CR: compare it with two or three similar creatures), with the CR they suggest.
+- **Homebrew components** (GM): your own attacks, abilities and templates, kept in the world compendium **A&M Creature Components** (made when the first one is saved) and offered beside the SRD ones. **New component** on the start page makes one and opens D35E's item sheet to fill it in; the flask button on a creature's part saves a copy of it.
+- **Notes:** the builder writes a **Combat** section into the creature's notes: what each special attack, quality and defense does, with the creature's own damage and save DCs. It keeps that section up to date when you apply changes, and leaves the rest of the notes (and a section you've edited) alone.
+- World setting **Players can build creatures** (off): players open the builder too, make creatures through the GM and edit the NPCs they own.
+
+## Encounter generator (GM)
+**Build an encounter** on the start page suggests encounters for your party, made the way the 3.5 rules make them:
+- **Party:** the characters with tokens on the scene you're viewing, whoever controls them (or every player-owned character when none are there), at their levels (change a level, leave someone out, or add characters); the party level is the DMG's.
+- **How hard:** the DMG's mix (about 3 in 10 easy, half challenging, 15% very difficult, 5% overpowering), one difficulty, or an exact **Encounter Level**.
+- **Where:** climate, terrain and creature type, matched against each SRD creature's environment (creatures found "anywhere" come up less often than the terrain's own).
+- **The groups** are each creature's own organization from the SRD: a pack of wolves, a gang of shadows, a tribe of stone giants with their dire bears, a dragon family with its younger offspring. The Encounter Level counts every creature (two of a CR are EL +2, four are +4; creatures under CR 1 add up as fractions).
+- **Each suggestion** shows its EL, how hard it is for this party, the XP each character earns (DMG Table 2–6, shared among the party), the creatures' treasure and their organization. **Keep** holds it while the others are suggested again; **Place on the scene** imports the creatures (into an Encounters folder, or the ones imported before) and puts their tokens in the middle of the view, hidden if you like; **Import actors** only imports them; **Post to chat** whispers the encounter to the GM.
+- **This world's NPCs** with a CR can come up too, by their environment and organization lines (the Creature Builder fills both).
+
 ## Variant classes
 The variant classes of Unearthed Arcana (SRD variant rules) are in their own group of the class lists: totem barbarians, bardic sage, divine and savage bards, cloistered cleric, druidic avenger, thug, monk fighting styles, paladins of freedom, slaughter and tyranny, planar and urban rangers, wilderness rogue and battle sorcerer. A&M builds each from its standard class with the variant's changes; what D35E can't do itself shows as notes on the sheet. Classes and levels also offers the class feature variants (whirling frenzy, favored environment, turning by level check or planar banishment, aspect of nature, a ranger's combat style, and the specialist wizard variants of the wizard's school) for each class that has them. A wizard can also be a domain wizard, with one of the 13 arcane domains in place of a specialist school (Spells). Setting **Variant classes** turns them off.
 
@@ -52,7 +77,7 @@ Random characters and A&M's own choices follow a build for each class: its abili
 **Prestige requirements** on the start page: the requirements A&M checks for each prestige class found. The SRD's come with A&M (15 core and 9 psionic classes); a GM can change them for this world, give a custom or homebrew prestige class its own (race, alignment, BAB, skills, feats, spellcasting, psionics, sneak attack, martial weapons, languages, and a special requirement shown as a reminder), or set **No requirements**. **Use the SRD's** goes back; **Export** and **Import** move them between worlds.
 
 ## Settings
-Ability scores (how new characters start), point-buy points, hit points per level, non-SRD spells per caster level, copy before an edit, trade-in value, players can trade in gear, multiclass XP penalty, variant classes, spontaneous casting.
+Ability scores (how new characters start), point-buy points, hit points per level, non-SRD spells per caster level, copy before an edit, players build through the GM, players can build creatures, trade-in value, players can trade in gear, multiclass XP penalty, variant classes, spontaneous casting.
 
 ## Legal
 Game rules from the System Reference Document 3.5 and Pathfinder's Ultimate Equipment are Open Game Content under the Open Game License v1.0a.

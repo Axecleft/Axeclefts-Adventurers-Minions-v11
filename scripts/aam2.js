@@ -5,9 +5,11 @@
  * that is checked against the SRD rules and written to the actor the way D35E's own level-up window records levels,
  * so D35E works out the rest.
  *
- * API: game.modules.get("axeclefts-adventurers-minions").api = { open, loadCatalog, derive, check, createActor, newPlan }
+ * API: game.modules.get("axeclefts-adventurers-minions").api = { open, edit, openCreature, openEncounters, loadCatalog, derive, check, createActor, newPlan }
  */
 import { AdventurersWindow } from "./ui/app.js";
+import { CreatureWindow, canBuildCreatures } from "./ui/creature.js";
+import { EncounterWindow } from "./ui/encounter.js";
 import { registerTours } from "./ui/tours.js";
 import { loadCatalog, MOD, LEGACY_MOD } from "./foundry/catalog.js";
 import { createActor } from "./foundry/builder.js";
@@ -32,6 +34,23 @@ async function edit(actor) {
   const w = open();
   for (let i = 0; i < 50 && !w.root; i++) await new Promise((r) => setTimeout(r, 100));
   return w.openEdit(actor);
+}
+let cwin = null;
+/** The Creature Builder (with an actor: Edit opens on it). */
+async function openCreature(actor = null) {
+  if (!canBuildCreatures()) return ui.notifications?.warn(t("Only the GM can build creatures in this world (A&M's setting Players can build creatures)."));
+  if (!cwin) cwin = new CreatureWindow();
+  if (!cwin.rendered) cwin.render(true); else cwin.bringToFront?.();
+  if (actor) { for (let i = 0; i < 50 && !cwin.root; i++) await new Promise((r) => setTimeout(r, 100)); await cwin.loadActor(actor.uuid ?? actor); }
+  return cwin;
+}
+let ewin = null;
+/** The encounter generator (GM). */
+function openEncounters() {
+  if (!game.user?.isGM) return ui.notifications?.warn(t("The encounter generator is for the GM."));
+  if (!ewin) ewin = new EncounterWindow();
+  if (!ewin.rendered) ewin.render(true); else ewin.bringToFront?.();
+  return ewin;
 }
 const editable = (actor) => !!actor && actor.isOwner && ["character", "npc"].includes(actor.type) && game.system?.id === "D35E";
 
@@ -62,6 +81,10 @@ Hooks.once("init", () => {
   game.settings.register(MOD, "playerBuild", {
     name: /*t*/"Players build through the GM", hint: /*t*/"Players can open A&M and edit the actors they own. To make a new actor without Foundry's Create New Actors permission (players don't have it by default), A&M asks a GM who is logged in to create it, owned by that player. Untick to let only users with that permission make actors.",
     scope: "world", config: true, type: Boolean, default: true,
+  });
+  game.settings.register(MOD, "playerCreatures", {
+    name: /*t*/"Players can build creatures", hint: /*t*/"Players can open the Creature Builder (A&M's start page), make new creatures (through the GM, as characters are) and edit the NPCs they own. Off: the Creature Builder is the GM's only. Homebrew components are always the GM's.",
+    scope: "world", config: true, type: Boolean, default: false,
   });
   game.settings.register(MOD, "tradeInPct", {
     name: /*t*/"Trade-in value", hint: /*t*/"Edit an actor: what an item sold for the new levels' gear is worth, as a % of its value (SRD: half, 50). Gems, art and trade goods count at full value.",
@@ -131,8 +154,13 @@ const contextEntry = (idOf) => ({
   callback: (li) => edit(game.actors.get(idOf(li))),
 });
 const entryId = (li) => (li?.dataset ?? li?.[0]?.dataset)?.entryId ?? (li?.dataset ?? li?.[0]?.dataset)?.documentId;
-Hooks.on("getActorContextOptions", (app, options) => { if (Array.isArray(options)) options.push(contextEntry(entryId)); });
-Hooks.on("getActorDirectoryEntryContext", (html, options) => { if (Array.isArray(options)) options.push(contextEntry(entryId)); });
+const creatureEntry = (idOf) => ({
+  name: t("Edit with the Creature Builder"), icon: '<i class="fas fa-dragon"></i>',
+  condition: (li) => { const a = game.actors?.get(idOf(li)); return !!a && a.isOwner && a.type === "npc" && game.system?.id === "D35E" && canBuildCreatures(); },
+  callback: (li) => openCreature(game.actors.get(idOf(li))),
+});
+Hooks.on("getActorContextOptions", (app, options) => { if (Array.isArray(options)) options.push(contextEntry(entryId), creatureEntry(entryId)); });
+Hooks.on("getActorDirectoryEntryContext", (html, options) => { if (Array.isArray(options)) options.push(contextEntry(entryId), creatureEntry(entryId)); });
 // …and in an actor sheet's ⋮ menu
 Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
   const actor = app?.document ?? app?.actor;
@@ -148,7 +176,7 @@ Hooks.on("getActorSheetHeaderButtons", (app, buttons) => {
 Hooks.once("ready", () => {
   try { initRelay(); } catch (err) { console.warn(`${MOD} | players building through the GM`, err); }
   const mod = game.modules.get(MOD);
-  if (mod) mod.api = { open, edit, loadCatalog, derive, check, createActor, newPlan };
+  if (mod) mod.api = { open, edit, openCreature, openEncounters, loadCatalog, derive, check, createActor, newPlan };
   migrateSettings();
 });
 
@@ -173,4 +201,4 @@ async function migrateSettings() {
   } catch (err) { console.warn(`${MOD} | settings from ${LEGACY_MOD}`, err); }
 }
 
-export { open, edit };
+export { open, edit, openCreature, openEncounters };

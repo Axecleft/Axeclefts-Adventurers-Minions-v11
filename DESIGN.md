@@ -178,7 +178,7 @@ NPC classes (Adept, Aristocrat, Commoner, Expert, Warrior) have profiles too. A 
 4. **Spells.** Spellbooks, known spells, domains; random spell choices.
 5. **Equipment and images.** Gear by wealth (Armory and Curios when installed): done. Portraits and tokens by race and sex: **on hold until there's art** (the portrait and token chosen on Basics are used meanwhile).
 
-Later, as a tab: the **Monster Builder** (racial HD and templates).
+**Creature Builder** (1.14.3.0): its own window from the start page (scripts/ui/creature.js; rules in core/creature.js, actors in foundry/creature.js). A creature plan (racial HD, advancement table, abilities, templates, components, defenses, speeds, senses, feats, skills) is read from and written to a plain D35E NPC: everything is a D35E item or field D35E already uses, so creatures work, and D35E's Advance advances them, without the suite. Templates are D35E template classes (D35E keeps their level at the HD). Components come from D35E's Natural Attacks, Racial Abilities and Templates compendiums, an index of the SRD bestiary's parts (data/creature-components.json, read from D35E's Bestiary when added), any creature (Copy from), and the world compendium A&M Creature Components (homebrew).
 
 ## 10. Questions for John
 1. **Name and id.** Keep the title "Axecleft's Adventurers and Minions", with v2 replacing the old module on release? Or a new title? *Answered: v2 replaces it, same title, id and repository (1.14.2.0).*

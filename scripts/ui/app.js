@@ -4,6 +4,7 @@
  * Events are handled once on the window (data-act / data-bind), so redrawing a part never loses its listeners.
  */
 import { STYLE } from "./style.js";
+import { canBuildCreatures } from "./creature.js";
 import { issueText, missingText, changeText, noteText, prestigeMissingText } from "./messages.js";
 import { requirementsOf, missingFor, stateAt } from "../core/prestige.js";
 import { featureOptionsFor, chosenFeatures, classSkillsFor, canArcaneDomain } from "../core/variants.js";
@@ -241,6 +242,8 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
     randomPage() { if (this.mode === "edit") { this.mode = "build"; this.plan = null; } this.page = "random"; this.paint(); },
     // Edit
     editPage() { this.page = "edit"; this.paint(); },
+    creaturePage() { game.modules.get(MOD)?.api?.openCreature?.(); },
+    encounterPage() { game.modules.get(MOD)?.api?.openEncounters?.(); },
     openSheet: async (el) => { try { (await fromUuid(el.dataset.uuid))?.sheet?.render(true); } catch (e) { /* gone */ } },
     prestigePage() { if (game.user?.isGM) { this.page = "prestige"; this.paint(); } },
     ...prestigeActions(this),
@@ -945,6 +948,8 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
         <button type="button" data-act="build"><i class="fas fa-user-plus"></i><b>${H("Build a character")}</b><small>${H("Choose everything, step by step")}</small></button>
         <button type="button" data-act="randomPage"><i class="fas fa-dice"></i><b>${H("Random character")}</b><small>${H("Race, sex, class and level optional; the rest is chosen for you")}</small></button>
         <button type="button" data-act="editPage"><i class="fas fa-user-pen"></i><b>${H("Edit an actor")}</b><small>${H("Add or change classes and levels, and redo the character")}</small></button>
+        ${canBuildCreatures() ? `<button type="button" data-act="creaturePage"><i class="fas fa-dragon"></i><b>${H("Build a creature")}</b><small>${H("Racial Hit Dice, attacks and abilities from the SRD bestiary or your own")}</small></button>` : ""}
+        ${game.user?.isGM ? `<button type="button" data-act="encounterPage"><i class="fas fa-skull-crossbones"></i><b>${H("Build an encounter")}</b><small>${H("Encounters for your party by EL, climate and terrain, from the creatures' own organizations")}</small></button>` : ""}
       </div>
       ${canCreate() ? "" : `<p class="hint aam2-player"><i class="fas fa-circle-info"></i> ${canBuild() ? H("New characters are created for you by the GM's Foundry (a GM needs to be logged in) and belong to you. You can edit the actors you own.") : H("You can edit the actors you own. Making new actors needs Foundry's Create New Actors permission: ask your GM.")}</p>`}
       ${draft?.levels ? `<p><button type="button" data-act="resume"><i class="fas fa-clock-rotate-left"></i> ${H("Continue {name} (level {level})", { name: draft.name || t("the character you were building"), level: draft.levels.length })}</button></p>` : ""}

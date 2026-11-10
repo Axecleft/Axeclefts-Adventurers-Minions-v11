@@ -14,6 +14,31 @@ export const LEGACY_MOD = "axeclefts-aam2";
 /** A&M's flags on a document: under its id, or under the v2 id for actors made before 1.14.2.0. */
 export const flagsOf = (doc) => doc?.flags?.[MOD] ?? doc?.flags?.[LEGACY_MOD];
 /** The compendium an item came from: _stats.compendiumSource (Foundry v12+), flags.core.sourceId (v11). */
+/** A document's or index entry's English name: Babele keeps it when it translates a compendium. */
+export const englishName = (d) => d?.flags?.babele?.originalName ?? d?.originalName ?? d?.name ?? "";
+/** Is this (a document or an index entry) the one named, in English or in the world's language? */
+export const named = (d, name) => !!name && (d?.name === name || englishName(d) === name);
+/**
+ * A skill choice as D35E's change target ("skill.hid"). Takes "skill.hid", D35E's key ("hid") or a skill's name in
+ * English or the world's language ("Hide", "Discrétion"); "" when it isn't a skill.
+ */
+export function skillTarget(v) {
+  const s = String(v ?? "").trim(); if (!s) return "";
+  if (/^skill\./.test(s)) return s;
+  const skills = CONFIG.D35E?.skills ?? {};
+  if (skills[s]) return `skill.${s}`;
+  const low = s.toLowerCase();
+  for (const [k, l] of Object.entries(skills)) {
+    const shown = game.i18n?.localize?.(l) ?? l;
+    if (String(l).toLowerCase() === low || String(shown).toLowerCase() === low) return `skill.${k}`;
+  }
+  return "";
+}
+/** A skill's name in the world's language from a change target or key ("skill.hid", "hid"). */
+export function skillLabel(target) {
+  const k = String(target ?? "").replace(/^skill\./, ""), l = CONFIG.D35E?.skills?.[k];
+  return l ? (game.i18n?.localize?.(l) ?? l) : k;
+}
 export const sourceOf = (doc) => doc?._stats?.compendiumSource ?? doc?.flags?.core?.sourceId ?? null;
 /** Record (or clear, with null) where new item data came from, where this Foundry version keeps it. */
 export function setSource(data, uuid) {

@@ -45,7 +45,7 @@ export const STYLE = `<style>
 /* Start page */
 .aam2 .aam2-drop { border: 2px dashed var(--color-border-light-tertiary, #7a7971); border-radius: 6px; padding: 14px; text-align: center; margin: 8px 0; opacity: .8; }
 .aam2 .aam2-edit { margin: 0 0 6px; }
-.aam2 .aam2-start { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 10px 0; }
+.aam2 .aam2-start { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 10px 0; }
 .aam2 .aam2-start button { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 10px; height: auto; line-height: 1.3; white-space: normal; }
 .aam2 .aam2-start button i { font-size: 2.2em; }
 .aam2 .aam2-prq { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 10px; }
