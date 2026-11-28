@@ -219,6 +219,7 @@ export async function applySpells(actor, plan, cat, d, { edit = false, classIds 
   let n = items.length + quiet.length;
   for (const b of books) n += await writeBooks(actor, b);
   try { await applySpecialSlots(actor, specialTodo); } catch (err) { console.error(`${MOD} | special slots`, err); }
+  try { await clearDeadSlots(actor); } catch (err) { console.error(`${MOD} | special slots`, err); }
   return n;
 }
 
@@ -307,6 +308,19 @@ async function applySpecialSlots(actor, todo) {
     if (gone.length) await actor.deleteEmbeddedDocuments("Item", gone);
     if (Object.keys(update).length) await actor.update(update);
   }
+}
+
+/**
+ * A special slot whose spell copy is gone (deleted, or never made because D35E refused it) is cleared: D35E's sheet deletes
+ * the slot's old copy before preparing a new one and fails on a copy that isn't there ("undefined id").
+ */
+export async function clearDeadSlots(actor) {
+  const books = actor.system?.attributes?.spells?.spellbooks ?? {}, update = {};
+  for (const [key, b] of Object.entries(books)) for (const [lvl, id] of Object.entries(b?.specialSlots ?? {})) {
+    if (id && !actor.items.get(id)) update[`system.attributes.spells.spellbooks.${key}.specialSlots.${lvl}`] = null;
+  }
+  if (Object.keys(update).length) await actor.update(update);
+  return Object.keys(update).length;
 }
 
 /** One class's spells in spellbook items (by level, 100 pages a book), then its prepared spells set on what Curios made. */

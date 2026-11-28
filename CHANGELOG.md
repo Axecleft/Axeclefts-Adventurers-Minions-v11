@@ -1,4 +1,12 @@
 # Changelog
+## 1.11.3.2
+- **Poison** (Monster Abilities compendium) has an **Apply Poison** action that puts D35E's *Poisoned* common buff on the target.
+- French: "Gains" is now *Acquis*. Spotted by Gilgalad.
+- Ships Axecleft's Tools 9.75: no more `InteractionLayer` deprecation warning at Foundry startup. Reported by Gilgalad.
+## 1.11.3.1
+- **Specialist school and domain slots** (D35E's special slots). D35E keeps the id of the spell copy in each slot. Deleting that copy from the sheet left the id behind, and the slot then couldn't be prepared again ("undefined id … does not exist"). Changing a filled slot also failed on the first click. A&M now clears a slot whose copy is gone before D35E prepares it, and passes D35E the clicked button so the first click works. This covers every character, built by A&M or not.
+- Editing a character with A&M clears any special slot that points to a spell copy that's no longer on the actor.
+
 ## 1.11.3.0
 - **One link installs the whole suite.** Every Axecleft module now recommends all the others (Gemstones, Armory, Curios, Traps, Adventurers and Minions, Hoard Editor, Printable Sheets, VooDoo and the Tools Suite manager), so installing any one of them offers to install the rest.
 - Ships Axecleft's Tools 9.74: **Help on hover**. In a window that has a tour, turn on **Help on hover** in its title bar's **Help** button and rest the mouse on a part of the window to see that part's tour text.

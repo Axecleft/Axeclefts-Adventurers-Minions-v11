@@ -173,8 +173,40 @@ Hooks.on("getActorSheetHeaderButtons", (app, buttons) => {
   buttons.unshift({ label: t("A&M"), class: "aam2-edit", icon: "fas fa-user-pen", onclick: () => edit(actor) });
 });
 
+/**
+ * D35E's special slot (a specialist's school slot, a cleric's domain slot) keeps the id of its spell copy, and preparing a
+ * spell in it first deletes that copy. A copy deleted from the sheet leaves its id behind, and the slot then fails ("undefined
+ * id") for every spell. Before D35E prepares the slot, an id whose copy is gone is cleared.
+ */
+function guardSpecialSlots() {
+  const seen = new Set();
+  for (const cfg of Object.values(CONFIG.Actor?.sheetClasses ?? {})) for (const e of Object.values(cfg ?? {})) {
+    let proto = e?.cls?.prototype;
+    while (proto && !Object.prototype.hasOwnProperty.call(proto, "_onSpellPrepareSpecialUses")) proto = Object.getPrototypeOf(proto);
+    if (!proto || seen.has(proto) || proto._aamSlotGuard) continue;
+    seen.add(proto);
+    const orig = proto._onSpellPrepareSpecialUses;
+    proto._onSpellPrepareSpecialUses = async function (event) {
+      // The browser empties event.currentTarget once the handler awaits: D35E gets the button through a stand-in event
+      const target = event?.currentTarget ?? null;
+      event?.preventDefault?.();
+      const ev = { currentTarget: target, target: event?.target ?? target, type: event?.type, preventDefault() {}, stopPropagation() { event?.stopPropagation?.(); } };
+      try {
+        const actor = this.actor;
+        const key = target?.closest?.(".spellbook-group")?.dataset?.tab;
+        const level = target?.closest?.(".spellbook-list")?.getAttribute?.("data-level");
+        const id = key && level != null ? foundry.utils.getProperty(actor?.system ?? {}, `attributes.spells.spellbooks.${key}.specialSlots.level${level}`) : null;
+        if (id && !actor.items.get(id)) await actor.update({ [`system.attributes.spells.spellbooks.${key}.specialSlots.level${level}`]: null });
+      } catch (err) { console.warn(`${MOD} | special slot`, err); }
+      return orig.call(this, ev);
+    };
+    proto._aamSlotGuard = true;
+  }
+}
+
 Hooks.once("ready", () => {
   try { initRelay(); } catch (err) { console.warn(`${MOD} | players building through the GM`, err); }
+  if (game.system?.id === "D35E") { try { guardSpecialSlots(); } catch (err) { console.warn(`${MOD} | special slots`, err); } }
   const mod = game.modules.get(MOD);
   if (mod) mod.api = { open, edit, openCreature, openEncounters, loadCatalog, derive, check, createActor, newPlan };
   migrateSettings();
