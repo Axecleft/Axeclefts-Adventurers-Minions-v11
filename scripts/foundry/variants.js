@@ -15,7 +15,7 @@ import { grantedFeat } from "../core/plan.js";
 import { createTag } from "./extras.js";
 import { parseVariant, loses, trimLost, chosenFeatures, featureOptionsFor, styleGrants, optionFeats } from "../core/variants.js";
 
-const t = (s, d) => globalThis.AxecleftTools?.t?.(s, d) ?? String(s).replace(/\{(\w+)\}/g, (m, k) => (d?.[k] ?? m));
+const t = (s, d) => globalThis.AxecleftTools?.t?.(s, d, import.meta.url) ?? String(s).replace(/\{(\w+)\}/g, (m, k) => (d?.[k] ?? m));
 
 /** D35E's class abilities: [{ uid, name, classes: [[class, level]] }] (loaded once a session). */
 let abilityCache = null;

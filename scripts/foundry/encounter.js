@@ -9,7 +9,7 @@ import { treasureText } from "../core/creature.js";
 
 const A = () => globalThis.AxecleftTools;
 const fmt = (s, d) => (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
-const t = (s, d) => A()?.t?.(s, d) ?? fmt(s, d);
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? fmt(s, d);
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const num = (v, d = 0) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
 const BESTIARY = "D35E.bestiary";

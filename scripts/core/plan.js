@@ -20,7 +20,9 @@
  */
 import { loses, trimLost, chosenFeatures, styleGrants, classSkillsFor, optionFeats, bonusFeatsFor } from "./variants.js";
 import * as R from "./rules.js";
-import { specIssues } from "./spells.js";
+import { specIssues, specKind } from "./spells.js";
+import { findDeity, clericAlignmentOk, deityHasDomain } from "./deities.js";
+import { divineIssues, divineContext, isDivine, maxHp } from "./divine.js";
 import { ensureGestalt, partsOfClass } from "./gestalt.js";
 import { prestigeIssues } from "./prestige.js";
 
@@ -39,6 +41,12 @@ export function newPlan(o = {}) {
     gear: { items: [], loot: true },  // standard gear (core/gear.js entries); loot: treasure for the rest of the wealth
     ...o.plan,
   };
+}
+
+/** A level's hit points: the plan's, or the Hit Die's maximum for a divine character (SRD: maximum hit points per Hit Die). */
+export function levelHp(plan, lv, cat) {
+  if (isDivine(plan)) { const hd = cat?.classes?.get?.(lv?.cls)?.hd; if (hd) return maxHp(hd); }
+  return Number(lv?.hp) || 0;
 }
 
 export const newLevel = (cls = null) => ({ cls, hp: 0, skills: {}, feats: [], increase: null });
@@ -160,7 +168,7 @@ export function derive(plan, cat) {
     }
     const { cl, can } = casting();
     perLevel.push({
-      level, cls: c, classLevel, parts, abilities: ab, bab, saves, hd: c?.hd ?? 0, hp: Number(lv.hp) || 0,
+      level, cls: c, classLevel, parts, abilities: ab, bab, saves, hd: c?.hd ?? 0, hp: levelHp(plan, lv, cat),
       skillPoints: { gain, spent, left: gain - spent }, ranks: { ...ranksFrom }, anyClassSkill, maxClass: R.maxRanks(level, true), maxCross: R.maxRanks(level, false),
       slots, increase: R.hasIncrease(level), cl, can,
       features: parts.flatMap(({ cls: pc, level: pl }) => classFeatures(pc, pl, cat, chosenFeatures(plan, pc, cat)).map((f) => ({ ...f, cls: pc.uuid, classLevel: pl }))),
@@ -219,13 +227,14 @@ export function classFeatures(cls, classLevel, cat, chosen = []) {
   const plain = en.replace(/\s*\([^)]*\)\s*$/, "");
   const list = cat?.features?.get?.(en) ?? cat?.features?.get?.(plain) ?? [];
   const out = [], seen = new Set();
-  const add = (name, uuid) => { const k = String(name).trim().toLowerCase(); if (!k || seen.has(k)) return; seen.add(k); out.push({ name: String(name).trim(), uuid: uuid ?? null }); };
+  // label: a short title for the page (a class feature variant's name), the full text then shows on hover
+  const add = (name, uuid, label) => { const k = String(name).trim().toLowerCase(); if (!k || seen.has(k)) return; seen.add(k); out.push({ name: String(name).trim(), uuid: uuid ?? null, ...(label ? { label } : {}) }); };
   // D35E's own items first (the same ability in another compendium is left out)
   // What the variant class and the class feature variants chosen (whirling frenzy…) take away, and what they give
   const lose = [...(cls.variant?.lose ?? []), ...chosen.flatMap((c) => c.lose ?? [])];
   for (const f of [...list].sort((a, b) => Number(b.d35e) - Number(a.d35e))) if (f.level === classLevel && !loses(lose, f.name, classLevel)) add(f.name, f.uuid);
   for (const n of cls.notes ?? []) if (n.level === classLevel) { const name = trimLost(lose, n.name, n.level); if (name) add(name, null); }
-  for (const c of chosen) for (const [level, name] of c.gain ?? []) if (Number(level) === classLevel) add(name, null);
+  for (const c of chosen) for (const [level, name] of c.gain ?? []) if (Number(level) === classLevel) add(name, null, c.key);
   for (const c of chosen) for (const [level, feature, feat] of c.grants ?? []) if (Number(level) === classLevel) add(`${feature} (${c.key}): ${feat}`, null);
   return out;
 }
@@ -359,6 +368,16 @@ export function check(plan, cat, d = derive(plan, cat)) {
   });
   // Domains, specialist schools and their special slots
   for (const [code, data, severity] of specIssues(plan, cat, d)) add("spells", code, data, severity);
+  // Deity (1.14.4.0, SRD): a cleric's alignment is within one step of its deity's, and its domains are the deity's
+  const deity = findDeity(cat?.deities, plan.deity);
+  if (deity) for (const { cls } of d.classes ?? []) {
+    if (!cls || specKind(cls) !== "domains") continue;
+    if (!clericAlignmentOk(deity, plan.alignment)) add("basics", "deityAlignment", { cls: cls.name, deity: deity.name }, "warn");
+    const off = (plan.specs?.[cls.uuid]?.domains ?? []).map((u) => cat?.specs?.get(u)).filter((x) => x && !deityHasDomain(deity, x));
+    if (off.length) add("spells", "deityDomains", { cls: cls.name, deity: deity.name, list: off.map((x) => x.name).join(", ") }, "warn");
+  }
+  // Divine rank (1.14.4.0, Epic): salient divine abilities, their prerequisites and choices
+  for (const [code, data, severity] of divineIssues(plan, divineContext(plan, cat, d, findDeity))) add("divine", code, data, severity);
   // The same feat twice (unless it can be taken again with a different choice)
   const keys = new Map();
   for (const f of d.feats) {

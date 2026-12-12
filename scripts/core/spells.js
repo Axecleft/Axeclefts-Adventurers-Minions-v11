@@ -9,6 +9,8 @@
  *   - Sorcerer, bard (spells known): their table's spells known, mostly SRD; cast spontaneously.
  *   - Cleric, druid, paladin, ranger, adept (whole list): every SRD spell of the levels they can cast, plus
  *     (non-SRD setting × caster level) non-SRD spells at each of those levels; some prepared to fill their slots.
+ * Rare spells (Treasure Generator 9.9991, Generation settings "% of NPC spells"): when it is there, that share replaces both:
+ *   spells chosen are non-SRD that often, and whole-list casters get that share of non-SRD spells on top of their SRD list.
  * SRD spells are D35E's own (its compendium); every other compendium's spells are non-SRD. A non-SRD setting of 0 means none.
  *
  * Domains and specialist schools (classes with D35E's special slot: cleric, wizard). plan.specs[classUuid]:
@@ -127,7 +129,8 @@ export function specialLevels(cls, classLevel, score) {
 /** SRD: a cleric can't take an alignment domain (Good, Evil, Law, Chaos) its own alignment doesn't share. */
 export function domainAllowed(spec, alignment) {
   const a = String(alignment ?? "tn");
-  return { good: a[1] === "g", evil: a[1] === "e", law: a[0] === "l", chaos: a[0] === "c" }[spec?.key] ?? true;
+  // A custom domain (1.14.4.0) says its alignment itself; a compendium domain by its key
+  return { good: a[1] === "g", evil: a[1] === "e", law: a[0] === "l", chaos: a[0] === "c" }[spec?.custom ? spec.alignment : spec?.key] ?? true;
 }
 /** A class's choice in the plan, with its catalog entries: { kind, domains: [entry], school: entry | null, prohibited: [codes] }. */
 export function specFor(plan, cat, cls) {
@@ -194,7 +197,7 @@ function prepare(spells, count) {
  * A class's spells for a character: [{ uuid, name, level, prepared }].
  * classLevel: levels in the class; score: its casting ability score; favorites: spell names the profile prefers.
  */
-export function classSpells(cls, classLevel, score, index, { favorites = [], rng = Math.random, nonSrd = 1, spec = null, exclude = null } = {}) {
+export function classSpells(cls, classLevel, score, index, { favorites = [], rng = Math.random, nonSrd = 1, rareShare = null, spec = null, exclude = null } = {}) {
   const kind = castingKind(cls);
   if (!kind || classLevel < 1) return [];
   // A specialist never learns its prohibited schools' spells
@@ -202,7 +205,8 @@ export function classSpells(cls, classLevel, score, index, { favorites = [], rng
   if (banned.size) index = index.filter((s) => !banned.has(s.school));
   const perDay = slots(cls, classLevel, score);
   const maxSl = perDay.reduce((m, v, sl) => (v >= 0 ? sl : m), -1);
-  const share = nonSrd > 0 ? NON_SRD_SHARE : 0;
+  // The Treasure Generator's Rare spells setting (a share of NPC spells from non-SRD sources), or A&M's own setting without it
+  const share = rareShare != null ? Math.max(0, Math.min(1, rareShare)) : nonSrd > 0 ? NON_SRD_SHARE : 0;
   const out = [];
   const taken = new Set(exclude ?? []); // exclude: powers another psionic class of the character already knows
   if (kind === "powers") {
@@ -259,7 +263,9 @@ export function classSpells(cls, classLevel, score, index, { favorites = [], rng
       if (!(perDay[sl] >= 0)) continue;
       const list = listFor(index, cls, sl);
       const all = list.filter(isSrd);
-      if (nonSrd > 0) all.push(...choose(list.filter((s) => !isSrd(s)), Math.round(nonSrd * cl), [], new Set(), rng));
+      // Non-SRD spells on top of the whole SRD list: the Rare spells share of the list (rounded at random), or A&M's per-caster-level count
+      const nNon = rareShare != null ? (share >= 1 ? 999 : Math.floor((all.length * share) / (1 - share) + rng())) : nonSrd > 0 ? Math.round(nonSrd * cl) : 0;
+      if (nNon > 0) all.push(...choose(list.filter((s) => !isSrd(s)), nNon, [], new Set(), rng));
       all.sort((a, b) => a.name.localeCompare(b.name));
       const n = perDay[sl];
       const picks = n > 0 ? choose(all, Math.min(n, Math.max(1, Math.ceil(n / 2) + 1)), favorites, new Set(), rng) : [];
@@ -334,7 +340,7 @@ export const favoriteSpells = (profiles, cls) => {
 };
 
 /** Every caster class of a character → { [classUuid]: spells }. */
-export function allSpells(plan, cat, d, index, profiles, rng = Math.random, { nonSrd = 1 } = {}) {
+export function allSpells(plan, cat, d, index, profiles, rng = Math.random, { nonSrd = 1, rareShare = null } = {}) {
   const out = {}, knownPowers = new Set();
   for (const { cls, levels } of d.parts ?? d.classes) {
     if (!castingKind(cls)) continue;
@@ -342,7 +348,7 @@ export function allSpells(plan, cat, d, index, profiles, rng = Math.random, { no
     const fav = favoriteSpells(profiles, cls);
     // A second psionic class learns other powers than the first (it can manifest those already), for a wider repertoire
     const powers = castingKind(cls) === "powers";
-    out[cls.uuid] = classSpells(cls, levels, d.abilities[ability], index, { favorites: fav, rng, nonSrd, spec: specFor(plan, cat, cls), exclude: powers ? knownPowers : null });
+    out[cls.uuid] = classSpells(cls, levels, d.abilities[ability], index, { favorites: fav, rng, nonSrd, rareShare, spec: specFor(plan, cat, cls), exclude: powers ? knownPowers : null });
     if (powers) for (const x of out[cls.uuid]) knownPowers.add(x.uuid);
   }
   return out;

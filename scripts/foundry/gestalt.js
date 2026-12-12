@@ -18,7 +18,7 @@ import { isVariant } from "../core/variants.js";
 import { variantClassData, applySpontaneous } from "./variants.js";
 import { createTag } from "./extras.js";
 
-const t = (s, d) => globalThis.AxecleftTools?.t?.(s, d) ?? s;
+const t = (s, d) => globalThis.AxecleftTools?.t?.(s, d, import.meta.url) ?? s;
 const RANK = { low: 0, med: 1, high: 2 };
 const better = (a, b) => ((RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a);
 const BONUS_CL = { arcane: "prs-arcane-cl*", divine: "prs-div-cl*" };

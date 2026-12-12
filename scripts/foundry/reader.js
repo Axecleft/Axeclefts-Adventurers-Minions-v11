@@ -16,6 +16,7 @@ import { planFromFlags, baseAbilities } from "./builder.js";
 import { createTag } from "./extras.js";
 import { specKind } from "../core/spells.js";
 import { ensureGestalt, isGestalt } from "../core/gestalt.js";
+import { readDivine } from "./divine.js";
 
 const A = () => globalThis.AxecleftTools;
 const same = (a, b) => String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
@@ -253,6 +254,8 @@ export function readActor(actor, cat, data = {}) {
     if (x) x.special = true;
   }
   plan._spellsFilled = true; plan._equipmentFilled = true;
+  // Divine rank (Epic): the buff and salient divine abilities A&M put on
+  try { const dv = readDivine(actor); if (dv) plan.divine = dv; } catch (err) { console.warn(`${MOD} | divine rank`, err); }
   // Gear: what the actor carries stays; an edit only adds
   plan.gear = { items: [], loot: false };
   if (kept.length) note("kept", { list: kept.map((k) => k.name) });

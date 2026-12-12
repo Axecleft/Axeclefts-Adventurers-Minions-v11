@@ -1,9 +1,10 @@
 /** A&M v2 — the words for the rule checks (translated). */
 import * as R from "../core/rules.js";
 import { SCHOOL_NAMES } from "../core/spells.js";
+import { SALIENT_BY_KEY } from "../core/divine.js";
 
 const A = () => globalThis.AxecleftTools;
-const t = (s, d) => A()?.t?.(s, d) ?? (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
 
 /** A D35E worn slot's name (its own translation), e.g. "Neck". */
 const slotLabel = (slot) => {
@@ -28,6 +29,19 @@ export function missingText(m, cat) {
     case "feat": return m.choice ? `${m.feat} (${m.choice})` : m.feat;
     case "anyFeat": return t("one of {list}", { list: m.feats.join(", ") });
     default: return m.key;
+  }
+}
+
+/** A salient divine ability's missing prerequisite, in words. */
+function divineMissingText(m, cat) {
+  const sda = (k) => t(SALIENT_BY_KEY.get(k)?.name ?? k);
+  switch (m.key) {
+    case "rank": return t("divine rank {min}", m);
+    case "domain": return t("the {domain} domain", { domain: m.domain });
+    case "align": return t({ good: /*t*/"a good alignment", evil: /*t*/"an evil alignment", lawful: /*t*/"a lawful alignment", chaotic: /*t*/"a chaotic alignment" }[m.align] ?? m.align);
+    case "sda": return sda(m.sda);
+    case "anySda": return t("one of {list}", { list: m.list.map(sda).join(", ") });
+    default: return missingText(m, cat);
   }
 }
 
@@ -76,6 +90,8 @@ export function issueText(i, cat, slotName) {
     case "noLevels": return t("Add at least one level.");
     case "noClass": return t("Level {level} has no class.", d);
     case "alignment": return t("{cls} doesn't allow this alignment.", d);
+    case "deityAlignment": return t("A {cls} of {deity} must be within one step of {deity}'s alignment (and may be neutral only if {deity} is).", d);
+    case "deityDomains": return t("{list}: not a domain of {deity} ({cls}).", d);
     case "maxLevel": return t("{cls} only goes to level {max}.", d);
     case "gestaltOne": return t("Level {level}: a gestalt character takes two classes at every level.", d);
     case "gestaltSame": return t("Level {level}: {cls} on both sides (a gestalt level takes two different classes).", d);
@@ -90,6 +106,12 @@ export function issueText(i, cat, slotName) {
     case "styleArmor": return t("{cls}'s combat style works only in light or no armor: {armor} is medium or heavy.", d);
     case "notHere": return t("Level {level}: {feat} is a class special ability; it can only be taken in that class's special ability slot.", d);
     case "specialTwice": return t("Level {level}: {feat} is taken already (each special ability once, except Skill Mastery).", d);
+    case "divineFew": return t("{n} salient divine abilities chosen: a deity of rank {rank} has at least {rank} (one per divine rank).", d);
+    case "divineQuasi": return t("A quasi-deity (rank 0) has no salient divine abilities: the {n} chosen need divine rank 1 or more.", d);
+    case "divineTwice": return t("{name} is taken twice (it doesn't stack).", { name: t(d.name) });
+    case "divineChoice": return t("{name}: choose what it applies to.", { name: t(d.name) });
+    case "divinePrereq": return t("{name} needs {missing}.", { name: t(d.name), missing: d.missing.map((m) => divineMissingText(m, cat)).join(", ") });
+    case "divineSpecial": return t("{name}: also needs {special} (A&M can't check this).", { name: t(d.name), special: t(d.special) });
     case "prereq": return t("Level {level}: {feat} needs {missing}.", { ...d, missing: d.missing.map((m) => missingText(m, cat)).join(", ") });
     case "twice": return t("{feat} is taken twice.", d);
     case "noSlot": return t("Level {level}: {feat} has no feat slot any more (the level's class changed); Fill in what's missing moves it to a free slot or removes it.", d);

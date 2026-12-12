@@ -6,7 +6,8 @@
  * (from its Class Abilities compendium) follow. The module writes choices only.
  */
 import { syncXpTrait } from "./xp.js";
-import { derive } from "../core/plan.js";
+import { derive, levelHp } from "../core/plan.js";
+import { syncDivine } from "./divine.js";
 import * as R from "../core/rules.js";
 import { MOD, flagsOf, sourceOf, setSource, skillTarget } from "./catalog.js";
 import { applySpells, applyGear } from "./extras.js";
@@ -17,7 +18,7 @@ import { isVariant } from "../core/variants.js";
 import { makeActor, backupFolder, canCreate } from "./relay.js";
 
 const A = () => globalThis.AxecleftTools;
-const t = (s, d) => A()?.t?.(s, d) ?? s;
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? s;
 
 /**
  * Progress while an actor is built or changed: the window's working overlay listens (setProgress(fn), fn(text)).
@@ -108,6 +109,13 @@ async function applyPsionicComponents(actor, plan, cat, bonus) {
   if (add.length) await actor.createEmbeddedDocuments("Item", add);
 }
 
+/**
+ * Mark a new class item with the plan class it stands for, so the level records can find it whatever order Foundry
+ * returns new items in (a class variant such as Cloistered Cleric or a homebrew class has no compendium source to match).
+ */
+const tagPlanClass = (data, uuid) => { foundry.utils.setProperty(data, `flags.${MOD}.planCls`, uuid); return data; };
+const byPlanClass = (items, uuid) => items.find((it) => flagsOf(it)?.planCls === uuid);
+
 /** D35E's level records for a plan, once the class items exist (classIds: plan class uuid → item id on the actor). */
 export function levelRecords(plan, cat, classIds, items) {
   return plan.levels.map((lv, i) => {
@@ -129,7 +137,7 @@ export function levelRecords(plan, cat, classIds, items) {
     }
     return {
       level, id: `_aam${level}${foundry.utils.randomID(6)}`, classId: id, class: item?.name ?? c?.name ?? null, classImage: item?.img ?? null,
-      skills, hp: Number(lv.hp) || 0, hasFeat: R.hasFeat(level), hasAbility: R.hasIncrease(level),
+      skills, hp: levelHp(plan, lv, cat), hasFeat: R.hasFeat(level), hasAbility: R.hasIncrease(level),
     };
   });
 }
@@ -226,16 +234,16 @@ export async function applyToActor(actor, plan, cat, d = derive(plan, cat)) {
   const classItems = [];
   for (const c of order) {
     const lv = plan.levels.filter((l) => l.cls === c.uuid);
-    classItems.push(await classData(c, plan, cat, { "system.levels": lv.length, "system.hp": lv.reduce((n, l) => n + (Number(l.hp) || 0), 0) }));
+    classItems.push(tagPlanClass(await classData(c, plan, cat, { "system.levels": lv.length, "system.hp": lv.reduce((n, l) => n + levelHp(plan, l, cat), 0) }), c.uuid));
   }
   // Gestalt: each casting class without a class item of its own goes on at level 0, for its spell table
   const { needsCopy, bonus } = gestaltCasters(plan, cat);
-  for (const u of needsCopy) classItems.push(await casterCopyData(u));
+  for (const u of needsCopy) classItems.push(tagPlanClass(await casterCopyData(u), u));
   const created = classItems.length ? await actor.createEmbeddedDocuments("Item", classItems) : [];
   // Which item is which class: gestalt classes and level-0 casting classes by A&M's flags (the order Foundry returns
   // new items in isn't always the order asked), the others in order
   const flagged = (u) => created.find((it) => flagsOf(it)?.gestalt?.key === u || flagsOf(it)?.gestaltCaster?.uuid === u) ?? created.find((it) => !flagsOf(it)?.gestaltCaster && sourceOf(it) === u);
-  const classIds = new Map([...order.map((c) => c.uuid), ...needsCopy].map((u, i) => [u, (flagged(u) ?? created[i])?.id]));
+  const classIds = new Map([...order.map((c) => c.uuid), ...needsCopy].map((u, i) => [u, (byPlanClass(created, u) ?? flagged(u) ?? created[i])?.id]));
   await applyPsionicComponents(actor, plan, cat, bonus);
   // Level records: D35E works out class levels, class HP and skill ranks from them
   const records = levelRecords(plan, cat, classIds, actor.items);
@@ -251,6 +259,8 @@ export async function applyToActor(actor, plan, cat, d = derive(plan, cat)) {
   if (feats.length) await actor.createEmbeddedDocuments("Item", feats);
   // A ranger's combat style: its features, linking the feats they give
   try { await syncCombatStyles(actor, plan, cat, d); } catch (err) { console.error(`${MOD} | combat style`, err); }
+  // Divine rank (Epic): its buff, condition immunities and salient divine abilities
+  try { await syncDivine(actor, plan); } catch (err) { console.error(`${MOD} | divine rank`, err); ui.notifications.warn(t("The divine rank couldn't be added: {error}", { error: err.message })); }
   // Spells and gear (each on its own, so one failing doesn't stop the rest)
   await step(t("Spells…"));
   try { await applySpells(actor, plan, cat, d, { classIds }); } catch (err) { console.error(`${MOD} | spells`, err); ui.notifications.warn(t("Spells couldn't all be added: {error}", { error: err.message })); }
@@ -311,7 +321,7 @@ export async function applyEdit(actor, plan, cat, before, { backup = true } = {}
   for (const { cls } of d.classes) {
     if (!cls) continue;
     const lv = plan.levels.filter((l) => l.cls === cls.uuid);
-    const patch = { "system.levels": lv.length, "system.hp": lv.reduce((n, l) => n + (Number(l.hp) || 0), 0) };
+    const patch = { "system.levels": lv.length, "system.hp": lv.reduce((n, l) => n + levelHp(plan, l, cat), 0) };
     if (classIds.has(cls.uuid)) {
       // A gestalt class is built again (its features and bonus caster levels follow its levels)
       if (cls.gestalt) { const g = await classData(cls, plan, cat, patch); updates.push({ _id: classIds.get(cls.uuid), name: g.name, system: g.system, [`flags.${MOD}.gestalt`]: flagsOf(g).gestalt }); }
@@ -326,16 +336,16 @@ export async function applyEdit(actor, plan, cat, before, { backup = true } = {}
       }
       else updates.push({ _id: classIds.get(cls.uuid), ...patch, ...(cls.casting?.aamSpontaneous ? Object.fromEntries(Object.entries(applySpontaneous({ system: {} }, cls).system).map(([k, v]) => [`system.${k}`, v])) : {}) });
     }
-    else { create.push(await classData(cls, plan, cat, patch)); order.push(cls.uuid); }
+    else { create.push(tagPlanClass(await classData(cls, plan, cat, patch), cls.uuid)); order.push(cls.uuid); }
   }
   // Gestalt casting classes at level 0 (kept, added or removed with the plan)
   const { needsCopy, bonus } = gestaltCasters(plan, cat);
-  for (const u of needsCopy) if (!classIds.has(u)) { create.push(await casterCopyData(u)); order.push(u); }
+  for (const u of needsCopy) if (!classIds.has(u)) { create.push(tagPlanClass(await casterCopyData(u), u)); order.push(u); }
     // (a copy already there: its casting follows spontaneous casting)
     else if (cat.classes.get(u)?.casting?.aamSpontaneous) updates.push({ _id: classIds.get(u), ...Object.fromEntries(Object.entries(applySpontaneous({ system: {} }, cat.classes.get(u)).system).map(([k, v]) => [`system.${k}`, v])) });
   for (const [u, id] of classIds) if (!d.classes.some((c) => c.cls?.uuid === u) && !needsCopy.includes(u)) { gone.push(id); classIds.delete(u); }
   if (updates.length) await actor.updateEmbeddedDocuments("Item", updates);
-  if (create.length) { const made = await actor.createEmbeddedDocuments("Item", create); order.forEach((u, i) => classIds.set(u, (made.find((it) => flagsOf(it)?.gestalt?.key === u || flagsOf(it)?.gestaltCaster?.uuid === u) ?? made[i])?.id)); }
+  if (create.length) { const made = await actor.createEmbeddedDocuments("Item", create); order.forEach((u, i) => classIds.set(u, (byPlanClass(made, u) ?? made.find((it) => flagsOf(it)?.gestalt?.key === u || flagsOf(it)?.gestaltCaster?.uuid === u) ?? made[i])?.id)); }
   await applyPsionicComponents(actor, plan, cat, bonus);
   // Abilities, details, level records and skill ranks
   const base = baseAbilities(plan);
@@ -402,6 +412,7 @@ export async function applyEdit(actor, plan, cat, before, { backup = true } = {}
   if (add.length) await actor.createEmbeddedDocuments("Item", add);
   if (prep.length) await actor.updateEmbeddedDocuments("Item", prep);
   try { await syncCombatStyles(actor, plan, cat, d); } catch (err) { console.error(`${MOD} | combat style`, err); }
+  try { await syncDivine(actor, plan); } catch (err) { console.error(`${MOD} | divine rank`, err); ui.notifications.warn(t("The divine rank couldn't be added: {error}", { error: err.message })); }
   await step(t("Spells…"));
   try { await applySpells(actor, plan, cat, d, { edit: true, classIds }); } catch (err) { console.error(`${MOD} | spells`, err); ui.notifications.warn(t("Spells couldn't all be added: {error}", { error: err.message })); }
   if (plan.gear?.items?.length || plan.gear?.loot || Object.keys(plan.gear?.actor ?? {}).length) {

@@ -11,14 +11,17 @@ import { AdventurersWindow } from "./ui/app.js";
 import { CreatureWindow, canBuildCreatures } from "./ui/creature.js";
 import { EncounterWindow } from "./ui/encounter.js";
 import { registerTours } from "./ui/tours.js";
-import { loadCatalog, MOD, LEGACY_MOD } from "./foundry/catalog.js";
+import { loadCatalog, refreshCustomDomains, MOD, LEGACY_MOD } from "./foundry/catalog.js";
 import { createActor } from "./foundry/builder.js";
 import { registerXpHooks } from "./foundry/xp.js";
 import { initRelay, canBuild } from "./foundry/relay.js";
 import { newPlan, derive, check } from "./core/plan.js";
+import { registerDeityList } from "./foundry/deities.js";
+import { registerCreatureDetailsList } from "./foundry/creature-details.js";
+import { registerDomainList } from "./foundry/domains.js";
 
 const A = () => globalThis.AxecleftTools;
-const t = (s, d) => A()?.t?.(s, d) ?? s;
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? s;
 
 A()?.registerLanguageModule?.(MOD);
 
@@ -35,27 +38,57 @@ async function edit(actor) {
   for (let i = 0; i < 50 && !w.root; i++) await new Promise((r) => setTimeout(r, 100));
   return w.openEdit(actor);
 }
+/**
+ * One window for the start page's tools: the Creature Builder and the Encounter generator open where the start page was
+ * and take its place, and their "Adventurers and Minions" button brings the start page back in the same spot.
+ */
+const waitRendered = async (w) => { for (let i = 0; i < 50 && !w.rendered; i++) await new Promise((r) => setTimeout(r, 100)); return w; };
+async function takePlace(to, from) {
+  if (!from?.rendered || from === to) return;
+  const { left, top } = from.position ?? {};
+  await waitRendered(to);
+  if (Number.isFinite(left) && Number.isFinite(top)) to.setPosition?.({ left, top });
+  to.fromHub = from instanceof AdventurersWindow;
+  await from.close();
+}
+/** Back to the start page, in the window's place. */
+async function backToStart(from) {
+  const w = open();
+  if (w.page !== "start" && !w.plan) w.page = "start";
+  await takePlace(w, from);
+  w.bringToFront?.();
+  return w;
+}
+
 let cwin = null;
-/** The Creature Builder (with an actor: Edit opens on it). */
-async function openCreature(actor = null) {
+/** The Creature Builder (with an actor: Edit opens on it). from: the window it replaces (the start page). */
+async function openCreature(actor = null, { from = null } = {}) {
   if (!canBuildCreatures()) return ui.notifications?.warn(t("Only the GM can build creatures in this world (A&M's setting Players can build creatures)."));
   if (!cwin) cwin = new CreatureWindow();
   if (!cwin.rendered) cwin.render(true); else cwin.bringToFront?.();
+  if (from) await takePlace(cwin, from);
   if (actor) { for (let i = 0; i < 50 && !cwin.root; i++) await new Promise((r) => setTimeout(r, 100)); await cwin.loadActor(actor.uuid ?? actor); }
   return cwin;
 }
 let ewin = null;
 /** The encounter generator (GM). */
-function openEncounters() {
+async function openEncounters({ from = null } = {}) {
   if (!game.user?.isGM) return ui.notifications?.warn(t("The encounter generator is for the GM."));
   if (!ewin) ewin = new EncounterWindow();
   if (!ewin.rendered) ewin.render(true); else ewin.bringToFront?.();
+  if (from) await takePlace(ewin, from);
   return ewin;
 }
+// The Domains page changed (1.14.4.0): the catalog already loaded takes the GM's domains again
+Hooks.on("axecleftLists.changed", () => { try { refreshCustomDomains(); } catch (err) { console.warn(`${MOD} | custom domains`, err); } });
+
 const editable = (actor) => !!actor && actor.isOwner && ["character", "npc"].includes(actor.type) && game.system?.id === "D35E";
 
 Hooks.once("init", () => {
   try { registerTours(open); } catch (err) { console.warn(`${MOD} | tours`, err); }
+  try { registerDeityList(); } catch (err) { console.warn(`${MOD} | deities list`, err); }
+  try { registerCreatureDetailsList(); } catch (err) { console.warn(`${MOD} | creature details list`, err); }
+  try { registerDomainList(); } catch (err) { console.warn(`${MOD} | domains list`, err); }
   game.settings.register(MOD, "abilityMethod", {
     name: /*t*/"Ability scores", hint: /*t*/"How new characters start their ability scores (each one can be changed).",
     scope: "world", config: true, type: String, default: "pointbuy",
@@ -65,13 +98,18 @@ Hooks.once("init", () => {
     name: /*t*/"Point-buy points", hint: /*t*/"Points for the point buy (25 standard, 28 tougher, 32 high-powered).",
     scope: "world", config: true, type: Number, default: 25,
   });
+  game.settings.register(MOD, "divineRanks", {
+    name: /*t*/"Divine ranks (Epic)", hint: /*t*/"Who sees the Divine Rank step in the character builder: quasi-deities, demigods and gods of the SRD (Divine Ranks and Powers).",
+    scope: "world", config: true, type: String, default: "gm",
+    choices: { gm: /*t*/"The GM only", all: /*t*/"Everyone (players too)", off: /*t*/"No one" },
+  });
   game.settings.register(MOD, "hpMethod", {
     name: /*t*/"Hit points per level", hint: /*t*/"Hit points for each level after the first (the first is the maximum unless unticked in the window).",
     scope: "world", config: true, type: String, default: "average",
     choices: { average: /*t*/"Average (rounded up)", max: /*t*/"Maximum", roll: /*t*/"Roll" },
   });
   game.settings.register(MOD, "nonSrdSpells", {
-    name: /*t*/"Non-SRD spells per caster level", hint: /*t*/"Clerics, druids, paladins, rangers and adepts get every SRD spell they can cast, plus this many spells from other compendiums for each caster level, at each spell level they can cast. Above 0, spellbooks and spells known also get the odd non-SRD spell. 0: SRD spells only.",
+    name: /*t*/"Non-SRD spells per caster level", hint: /*t*/"Clerics, druids, paladins, rangers and adepts get every SRD spell they can cast, plus this many spells from other compendiums for each caster level, at each spell level they can cast. Above 0, spellbooks and spells known also get the odd non-SRD spell. 0: SRD spells only. With the Treasure Generator (Armory, Curios or Gemstones), its Generation setting Rare spells (% of NPC spells) is used instead.",
     scope: "world", config: true, type: Number, default: 1,
   });
   game.settings.register(MOD, "backupBeforeEdit", {
@@ -149,13 +187,13 @@ Hooks.on("getSceneControlButtons", (controls) => {
 
 // Edit: "Edit with Adventurers and Minions" in the Actors directory's right-click menu…
 const contextEntry = (idOf) => ({
-  name: t("Edit with Adventurers and Minions"), icon: '<i class="fas fa-user-pen"></i>',
+  name: A()?.liveLabel?.("Edit with Adventurers and Minions", null, MOD) ?? t("Edit with Adventurers and Minions"), icon: '<i class="fas fa-user-pen"></i>', // in the world's language (Tools 9.8)
   condition: (li) => editable(game.actors?.get(idOf(li))),
   callback: (li) => edit(game.actors.get(idOf(li))),
 });
 const entryId = (li) => (li?.dataset ?? li?.[0]?.dataset)?.entryId ?? (li?.dataset ?? li?.[0]?.dataset)?.documentId;
 const creatureEntry = (idOf) => ({
-  name: t("Edit with the Creature Builder"), icon: '<i class="fas fa-dragon"></i>',
+  name: A()?.liveLabel?.("Edit with the Creature Builder", null, MOD) ?? t("Edit with the Creature Builder"), icon: '<i class="fas fa-dragon"></i>',
   condition: (li) => { const a = game.actors?.get(idOf(li)); return !!a && a.isOwner && a.type === "npc" && game.system?.id === "D35E" && canBuildCreatures(); },
   callback: (li) => openCreature(game.actors.get(idOf(li))),
 });
@@ -206,9 +244,11 @@ function guardSpecialSlots() {
 
 Hooks.once("ready", () => {
   try { initRelay(); } catch (err) { console.warn(`${MOD} | players building through the GM`, err); }
+  // A world's A&M Creature Components made before 1.14.4.x moves into the "Adventurers and Minions" compendium folder
+  import("./foundry/creature.js").then((m) => m.tidyHomebrewFolder?.()).catch((err) => console.warn(`${MOD} | compendium folder`, err));
   if (game.system?.id === "D35E") { try { guardSpecialSlots(); } catch (err) { console.warn(`${MOD} | special slots`, err); } }
   const mod = game.modules.get(MOD);
-  if (mod) mod.api = { open, edit, openCreature, openEncounters, loadCatalog, derive, check, createActor, newPlan };
+  if (mod) mod.api = { open, edit, openCreature, openEncounters, backToStart, loadCatalog, derive, check, createActor, newPlan };
   migrateSettings();
 });
 
@@ -233,4 +273,4 @@ async function migrateSettings() {
   } catch (err) { console.warn(`${MOD} | settings from ${LEGACY_MOD}`, err); }
 }
 
-export { open, edit, openCreature, openEncounters };
+export { open, edit, openCreature, openEncounters, backToStart };

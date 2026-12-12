@@ -22,10 +22,13 @@ import { loadExtras, gearValue, bookRule, armoryChoices, armoryQuote } from "../
 import { castingKind, favoriteSpells, slots, knownCounts, listFor, powersKnownAt, powerMaxAt, powerPointsAt, isSrd, specKind, specFor, addSpecials, specialLevels, domainAllowed, prohibitedCount, SCHOOLS, SCHOOL_NAMES } from "../core/spells.js";
 import { gearLabel, gearPrice, wealthFor, gearTable, kitGear, wantsKit, startingGold, rollStartingGold, gearWeight, gearIssues, carryingCapacity, tradeInValue, tradeInTotal } from "../core/gear.js";
 import * as R from "../core/rules.js";
+import { findDeity, deitySummary, clericAlignmentOk, deityHasDomain } from "../core/deities.js";
+import { divineRank, divineStats, divineContext, salientIssues, rankTier, TIER_LABEL, SALIENT, SALIENT_BY_KEY, REPEATABLE, ENERGIES, MAX_RANK } from "../core/divine.js";
+import { ENERGY_LABEL } from "../core/creature.js";
 
 const A = () => globalThis.AxecleftTools;
 const fmt = (s, d) => (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
-const t = (s, d) => A()?.t?.(s, d) ?? fmt(s, d);
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? fmt(s, d);
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const H = (s, d) => esc(t(s, d));
 const opt = (value, label, sel) => `<option value="${esc(value)}"${String(sel ?? "") === String(value) ? " selected" : ""}>${esc(label)}</option>`;
@@ -60,16 +63,23 @@ function recallRandom() { try { return JSON.parse(localStorage.getItem(RANDOM_KE
 function remember(o) { try { localStorage.setItem(RANDOM_KEY(), JSON.stringify(o)); } catch (e) { /* private mode */ } }
 const setting = (k, d) => { try { return game.settings.get(MOD, k) ?? d; } catch (e) { return d; } };
 
-const STEPS = [
+const ALL_STEPS = [
   ["basics", /*t*/"Basics", "fa-id-card"],
   ["abilities", /*t*/"Abilities", "fa-dice-d20"],
   ["classes", /*t*/"Classes and levels", "fa-layer-group"],
   ["skills", /*t*/"Skills", "fa-list-check"],
   ["feats", /*t*/"Feats", "fa-star"],
   ["spells", /*t*/"Spells", "fa-wand-sparkles"],
+  ["divine", /*t*/"Divine Rank", "fa-sun"],
   ["equipment", /*t*/"Equipment", "fa-shield-halved"],
   ["review", /*t*/"Review", "fa-clipboard-check"],
 ];
+/** Is the Divine Rank step offered (world setting: GM only by default)? A plan that already has a divine rank always shows it. */
+function divineStepShown(plan) {
+  if (plan?.divine && plan.divine.rank !== null && plan.divine.rank !== undefined && plan.divine.rank !== "") return true;
+  const who = setting("divineRanks", "gm");
+  return who === "all" || (who === "gm" && !!game.user?.isGM);
+}
 const METHODS = [["pointbuy", /*t*/"Point buy"], ["elite", /*t*/"Elite array (15, 14, 13, 12, 10, 8)"], ["nonelite", /*t*/"Nonelite array (13, 12, 11, 10, 9, 8)"], ["roll", /*t*/"Roll"], ["typed", /*t*/"Type in the scores"]];
 const HP_LABELS = { max: /*t*/"Maximum", average: /*t*/"Average (rounded up)", roll: /*t*/"Roll" };
 const abilityLabel = (a) => (R.ABILITY_SHORT[a] ? t(R.ABILITY_SHORT[a]) : String(a ?? "").toUpperCase());
@@ -242,10 +252,20 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
     randomPage() { if (this.mode === "edit") { this.mode = "build"; this.plan = null; } this.page = "random"; this.paint(); },
     // Edit
     editPage() { this.page = "edit"; this.paint(); },
-    creaturePage() { game.modules.get(MOD)?.api?.openCreature?.(); },
-    encounterPage() { game.modules.get(MOD)?.api?.openEncounters?.(); },
+    // These two open in this window's place (one window, like the other start-page buttons); their own button comes back
+    creaturePage() { game.modules.get(MOD)?.api?.openCreature?.(null, { from: this }); },
+    encounterPage() { game.modules.get(MOD)?.api?.openEncounters?.({ from: this }); },
     openSheet: async (el) => { try { (await fromUuid(el.dataset.uuid))?.sheet?.render(true); } catch (e) { /* gone */ } },
     prestigePage() { if (game.user?.isGM) { this.page = "prestige"; this.paint(); } },
+    divAdd() {
+      const key = this.root.querySelector('[name="divAdd"]')?.value;
+      if (!key || !SALIENT_BY_KEY.has(key)) return;
+      this.plan.divine ??= { rank: 1, abilities: [] };
+      (this.plan.divine.abilities ??= []).push({ key, choice: "" });
+      this.paint();
+    },
+    divRemove(el) { this.plan.divine?.abilities?.splice(Number(el.dataset.i), 1); this.paint(); },
+    async deitiesPage() { if (game.user?.isGM) { const L = globalThis.AxecleftTools?.lists; if (L?.openPage) await L.openPage(MOD, "deities"); else ui.notifications.warn(t("The Deities list needs Axecleft's Tools 9.77 or later.")); } },
     ...prestigeActions(this),
     profilesPage() { if (game.user?.isGM) { this.page = "profiles"; this.paint(); } },
     ...profileActions(this),
@@ -352,8 +372,8 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
     reload: async () => { this.cat = await loadCatalog({ force: true }); ui.notifications.info(t("Races, classes and feats loaded again.")); this.paint(); },
     restart() { this.page = "start"; this.paint(); },
     leaveEdit() { this.mode = "build"; this.plan = null; this.actor = null; this.before = null; this.page = "start"; this.paint(); },
-    back() { const i = STEPS.findIndex(([k]) => k === this.page); if (i > 0) this.go(STEPS[i - 1][0]); },
-    next() { const i = STEPS.findIndex(([k]) => k === this.page); if (i < STEPS.length - 1) this.go(STEPS[i + 1][0]); },
+    back() { const S = this.steps(), i = S.findIndex(([k]) => k === this.page); if (i > 0) this.go(S[i - 1][0]); },
+    next() { const S = this.steps(), i = S.findIndex(([k]) => k === this.page); if (i < S.length - 1) this.go(S[i + 1][0]); },
     goto(el) { this.go(el.dataset.to); if (el.dataset.level) { this.skillLevel = Number(el.dataset.level); this.paint(); } },
     create: async (el) => this.create(el),
     // Images
@@ -443,6 +463,14 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
   };
 
   onChanges = {
+    // Divine rank (Epic): the rank, and what a salient divine ability applies to
+    divRank(el) {
+      const v = el.value;
+      this.plan.divine ??= { rank: null, abilities: [] };
+      this.plan.divine.rank = v === "" ? null : Math.max(0, Math.min(MAX_RANK, Number(v) || 0));
+      this.plan.divine.abilities ??= [];
+    },
+    divChoice(el) { const x = this.plan.divine?.abilities?.[Number(el.dataset.i)]; if (x) x.choice = el.value; },
     prestigeCls(el) { this.prestigeSel = el.value; },
     profileCls(el) { this.profileState = { cls: el.value }; },
     profileBuild(el) { this.profileState = { ...(this.profileState ?? {}), cls: this.profileState?.cls ?? this.root.querySelector('[data-on="profileCls"]')?.value, build: el.value }; },
@@ -575,7 +603,10 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
   async data() {
     const extras = await loadExtras(this.cat);
     this.cat.extrasData = extras;
-    return { ...this.profileData(), extras, settings: { nonSrdSpells: Number(setting("nonSrdSpells", 1)) || 0 } };
+    // Rare spells: the Treasure Generator's Generation setting (% of NPC spells from non-SRD sources) when it is loaded
+    const rare = globalThis.AxecleftTreasure?.generation?.()?.rareSpells;
+    const rareShare = rare ? (rare.enabled ? (Number(rare.npcs) || 0) / 100 : 0) : null;
+    return { ...this.profileData(), extras, settings: { nonSrdSpells: Number(setting("nonSrdSpells", 1)) || 0, rareShare } };
   }
   /** The profiles (with the GM's own builds) and the builds the character's classes follow. */
   profileData() {
@@ -751,7 +782,7 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
     const by = new Map();
     for (const x of this.d.perLevel) for (const f of x.features ?? []) { if (!by.has(f.cls)) by.set(f.cls, []); by.get(f.cls).push(f); }
     if (!by.size) return "";
-    return `<h4>${H("Class features")}</h4>${[...by].map(([u, list]) => `<div><b>${esc(this.cat.classes.get(u)?.name ?? "?")}:</b> ${list.map((f) => `${esc(f.name)} <span class="muted">(${f.classLevel})</span>`).join(", ")}</div>`).join("")}
+    return `<h4>${H("Class features")}</h4>${[...by].map(([u, list]) => `<div><b>${esc(this.cat.classes.get(u)?.name ?? "?")}:</b> ${list.map((f) => `${f.label ? `<span title="${esc(t(f.name))}">${esc(t(f.label))}</span>` : esc(f.name)} <span class="muted">(${f.classLevel})</span>`).join(", ")}</div>`).join("")}
       <p class="hint">${H("D35E adds the class features to the actor itself.")}</p>`;
   }
   /** Classes page: the favored class and the multiclass XP penalty, once the character has two base classes. */
@@ -914,8 +945,11 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
 
   /* ---------- Parts ---------- */
 
+  /** The steps shown (the Divine Rank step only when offered). */
+  steps() { const show = divineStepShown(this.plan); return ALL_STEPS.filter(([k]) => k !== "divine" || show); }
+
   navHTML() {
-    return STEPS.map(([k, label, icon]) => {
+    return this.steps().map(([k, label, icon]) => {
       const list = k === "review" ? [] : this.issuesFor(k);
       const dot = k === "review" ? "" : list.some((i) => i.severity === "error") ? "error" : list.some((i) => i.severity === "warn") ? "warn" : "ok";
       return `<button type="button" data-step="${k}" data-tab-btn="${k}" class="${this.page === k ? "active" : ""}"><i class="fas ${icon}"></i> ${H(label)}${dot ? `<span class="dot ${dot}"></span>` : ""}</button>`;
@@ -930,11 +964,11 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
     if (this.page === "edit") return `<button type="button" data-act="restart"><i class="fas fa-house"></i> ${H("Start page")}</button><span class="grow"></span>
       <button type="button" data-act="editOpen" class="bright"><i class="fas fa-user-pen"></i> ${H("Edit this actor")}</button>`;
     if (this.page === "start" || !this.plan) return `<span class="grow"></span><button type="button" data-act="reload"><i class="fas fa-rotate"></i> ${H("Reload races, classes and feats")}</button>`;
-    const i = STEPS.findIndex(([k]) => k === this.page);
+    const S = this.steps(), i = S.findIndex(([k]) => k === this.page);
     const edit = this.mode === "edit";
     return `<button type="button" data-act="${edit ? "leaveEdit" : "restart"}"><i class="fas fa-house"></i> ${H("Start page")}</button><span class="grow"></span>
       <button type="button" data-act="back" ${i <= 0 ? "disabled" : ""}><i class="fas fa-chevron-left"></i> ${H("Back")}</button>
-      ${i < STEPS.length - 1 ? `<button type="button" data-act="next">${H("Next")} <i class="fas fa-chevron-right"></i></button>` : ""}
+      ${i < S.length - 1 ? `<button type="button" data-act="next">${H("Next")} <i class="fas fa-chevron-right"></i></button>` : ""}
       ${edit ? `<button type="button" data-act="${this.page === "review" ? "apply" : "goto"}" data-to="review" class="bright"><i class="fas fa-user-pen"></i> ${H("Apply changes")}</button>`
         : `<button type="button" data-act="create" class="bright"><i class="fas fa-user-check"></i> ${H("Create actor")}</button>`}`;
   }
@@ -954,7 +988,7 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
       ${canCreate() ? "" : `<p class="hint aam2-player"><i class="fas fa-circle-info"></i> ${canBuild() ? H("New characters are created for you by the GM's Foundry (a GM needs to be logged in) and belong to you. You can edit the actors you own.") : H("You can edit the actors you own. Making new actors needs Foundry's Create New Actors permission: ask your GM.")}</p>`}
       ${draft?.levels ? `<p><button type="button" data-act="resume"><i class="fas fa-clock-rotate-left"></i> ${H("Continue {name} (level {level})", { name: draft.name || t("the character you were building"), level: draft.levels.length })}</button></p>` : ""}
       ${editing?.plan ? `<p><button type="button" data-act="resumeEdit"><i class="fas fa-user-pen"></i> ${H("Continue editing {name}", { name: editing.plan.name || t("the actor") })}</button> <a data-act="dropEdit" title="${H("Forget these changes")}"><i class="fas fa-xmark"></i></a></p>` : ""}
-      ${game.user?.isGM ? `<p><button type="button" data-act="prestigePage"><i class="fas fa-crown"></i> ${H("Prestige requirements")}</button> <button type="button" data-act="profilesPage"><i class="fas fa-sliders"></i> ${H("Build profiles")}</button> <span class="hint">${H("GM: what A&M checks before a prestige class, and the builds it follows for each class.")}</span></p>` : ""}
+      ${game.user?.isGM ? `<p><button type="button" data-act="prestigePage"><i class="fas fa-crown"></i> ${H("Prestige requirements")}</button> <button type="button" data-act="profilesPage"><i class="fas fa-sliders"></i> ${H("Build profiles")}</button> <button type="button" data-act="deitiesPage"><i class="fas fa-place-of-worship"></i> ${H("Deities")}</button> <span class="hint">${H("GM: what A&M checks before a prestige class, the builds it follows for each class, and the gods characters can serve.")}</span></p>` : ""}
       ${this.recentHTML()}
       <p class="hint">${H("Found: {races} races, {classes} classes, {feats} feats.", { races: n.races.size, classes: n.classes.size, feats: n.feats.size })}</p>`;
   }
@@ -975,6 +1009,8 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
   /* Basics */
   basicsHTML() {
     const p = this.plan, cat = this.cat, race = this.d.race, ext = race?.ext ?? {};
+    const deities = cat.deities ?? [], deity = findDeity(deities, p.deity);
+    const cleric = (this.d.classes ?? []).some((c) => c.cls && specKind(c.cls) === "domains");
     const intMod = R.mod(this.d.perLevel[0]?.abilities?.int ?? (Number(p.abilities.base.int) + (race?.ability?.int ?? 0)));
     const auto = ext.languages ?? [];
     const bonusList = ext.bonusLanguages === "any" || !race ? cat.languages.map((l) => l.key).filter((k) => !auto.includes(k)) : (ext.bonusLanguages ?? []).filter((k) => !auto.includes(k));
@@ -989,8 +1025,9 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
         <div class="form-group"><label>${H("Character or NPC")}</label><select data-bind="kind">${opt("character", t("Player character (character sheet)"), p.kind)}${opt("npc", t("NPC (NPC sheet)"), p.kind)}</select></div>
         <div class="form-group"><label>${H("Race")}</label><select data-on="race">${raceOpts}</select></div>
         <div class="form-group"><label>${H("Sex")}</label><input type="text" data-bind="sex" value="${esc(p.sex)}" list="aam2-sex"><datalist id="aam2-sex"><option value="${H("Male")}"><option value="${H("Female")}"></datalist></div>
-        <div class="form-group"><label>${H("Alignment")}</label><select data-bind="alignment">${R.ALIGNMENTS.map((a) => opt(a, alignLabel(a), p.alignment)).join("")}</select></div>
-        <div class="form-group"><label>${H("Deity")}</label><input type="text" data-bind="deity" value="${esc(p.deity)}"></div>
+        <div class="form-group"><label>${H("Alignment")}</label><select data-bind="alignment">${R.ALIGNMENTS.map((a) => opt(a, cleric && deity && !clericAlignmentOk(deity, a) ? `${alignLabel(a)} (${t("not for a cleric of {deity}", { deity: deity.name })})` : alignLabel(a), p.alignment)).join("")}</select></div>
+        <div class="form-group"><label>${H("Deity")}</label><input type="text" data-bind="deity" value="${esc(p.deity)}" list="aam2-deities" placeholder="${H("A god, or a cause or ideal")}"><datalist id="aam2-deities">${deities.map((x) => `<option value="${esc(x.name)}">${esc(x.title ? `${x.name}, ${x.title} (${alignLabel(x.alignment || "tn")})` : x.name)}</option>`).join("")}</datalist></div>
+        ${deity ? `<p class="hint">${esc(deitySummary(deity, { t, alignLabel }))}${deity.portfolio ? `<br>${esc(deity.portfolio)}` : ""}</p>` : String(p.deity ?? "").trim() && cleric ? `<p class="hint">${H("Not on the Deities list: a cleric of a cause or an ideal chooses any two domains that fit it.")}</p>` : ""}
         <div class="form-group"><label>${H("Age")}</label><input type="text" data-bind="age" value="${esc(p.age)}"></div>
         <div class="form-group"><label>${H("Height")}</label><input type="text" data-bind="height" value="${esc(p.height)}"></div>
         <div class="form-group"><label>${H("Weight")}</label><input type="text" data-bind="weight" value="${esc(p.weight)}"></div>
@@ -1082,7 +1119,10 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
       const gains = [
         ...x.slots.map((s) => `<span class="chip" title="${H("Feat")}"><i class="fas fa-star"></i> ${esc(this.slotName(s.slot, x.level))}</span>`),
         x.increase ? `<span class="chip"><i class="fas fa-arrow-up"></i> ${H("Ability")}</span>` : "",
-        ...(x.features ?? []).map((f) => `<span class="chip feature"${f.uuid ? ` data-act="openFeature" data-uuid="${esc(f.uuid)}"` : ""} title="${H("Class feature (D35E adds it)")}${f.uuid ? ` — ${H("click to read it")}` : ""}"><i class="fas fa-certificate"></i> ${esc(f.name)}</span>`),
+        ...(x.features ?? []).map((f) => f.label
+          // a class feature variant's gain: its name in the table, what it gives on hover
+          ? `<span class="chip feature" title="${esc(t(f.name))}"><i class="fas fa-certificate"></i> ${esc(t(f.label))}</span>`
+          : `<span class="chip feature"${f.uuid ? ` data-act="openFeature" data-uuid="${esc(f.uuid)}"` : ""} title="${H("Class feature (D35E adds it)")}${f.uuid ? ` — ${H("click to read it")}` : ""}"><i class="fas fa-certificate"></i> ${esc(f.name)}</span>`),
       ].join("");
       const parts = partsOf(p.levels[i].cls);
       const clsCell = p.gestalt
@@ -1271,9 +1311,13 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
       let specHtml = "";
       const sp = p.specs?.[cls.uuid] ?? {};
       if (spec.kind === "domains") {
-        const all = cat.list.domains ?? [];
-        const sel = (i) => `<select data-on="setDomain" data-cls="${cls.uuid}" data-i="${i}">${opt("", "—", sp.domains?.[i] ?? "")}${all.map((x) => opt(x.uuid, domainAllowed(x, p.alignment) ? x.label : `${x.label} (${t("alignment")})`, sp.domains?.[i] ?? "")).join("")}</select>`;
-        specHtml = all.length ? `<div class="form-group"><label>${H("Domains")}</label>${sel(0)} ${sel(1)}</div><p class="hint">${H("Two domains: their granted powers, and one domain spell slot at each spell level (SRD). The domains' feats and spells go on the actor.")}</p>`
+        // A deity on the Deities list offers only its own domains (1.14.4.0); a domain already chosen stays in the list
+        const deity = findDeity(cat.deities, p.deity);
+        const all = (cat.list.domains ?? []).filter((x) => !deity || deityHasDomain(deity, x) || (sp.domains ?? []).includes(x.uuid));
+        const label = (x) => (!domainAllowed(x, p.alignment) ? `${x.label} (${t("alignment")})` : deity && !deityHasDomain(deity, x) ? `${x.label} (${t("not {deity}'s", { deity: deity.name })})` : x.label);
+        const sel = (i) => `<select data-on="setDomain" data-cls="${cls.uuid}" data-i="${i}">${opt("", "—", sp.domains?.[i] ?? "")}${all.map((x) => opt(x.uuid, label(x), sp.domains?.[i] ?? "")).join("")}</select>`;
+        const deityLine = deity ? `<p class="hint">${H("Domains of {deity}: {list}.", { deity: deity.name, list: deity.domains.join(", ") || t("any") })}${deity.weapon ? ` ${H("Favored weapon: {weapon}.", { weapon: deity.weapon })}` : ""}</p>` : "";
+        specHtml = all.length ? `<div class="form-group"><label>${H("Domains")}</label>${sel(0)} ${sel(1)}</div>${deityLine}<p class="hint">${H("Two domains: their granted powers, and one domain spell slot at each spell level (SRD). The domains' feats and spells go on the actor.")}</p>`
           : `<p class="hint">${H("No domains found: D35E's Spell Schools and Domains compendium isn't available.")}</p>`;
       } else if (spec.kind === "school") {
         const schools = cat.list.schools ?? [];
@@ -1300,6 +1344,77 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
   }
 
   /* Equipment */
+  /* Divine rank (Epic, SRD: Divine Ranks and Powers) */
+  divineHTML() {
+    const p = this.plan, cat = this.cat, d = this.d, rank = divineRank(p);
+    const tierOf = (r) => t(TIER_LABEL[rankTier(r)]);
+    const rankOpts = opt("", t("Not divine"), rank === null ? "" : String(rank))
+      + Array.from({ length: MAX_RANK + 1 }, (_, r) => opt(String(r), `${r} · ${tierOf(r)}`, rank === null ? "" : String(rank))).join("");
+    const head = `<h3>${H("Divine Rank")}</h3>
+      <p class="hint">${H("A divine being of the SRD (Divine Ranks and Powers): a quasi-deity (rank 0), demigod (1–5), lesser (6–10), intermediate (11–15) or greater deity (16–20). A&M adds the rank as a buff D35E calculates, the immunities D35E knows, and each salient divine ability as a trait.")}</p>
+      <div class="form-group"><label>${H("Divine rank")}</label><select data-on="divRank">${rankOpts}</select></div>`;
+    if (rank === null) return head;
+    const list = p.divine?.abilities ?? [];
+    const st = divineStats(rank, { sda: list });
+    const energy = (e) => t(ENERGY_LABEL[e] ?? e);
+    const facts = [
+      rank > 0 ? H("+{r} divine bonus on AC, natural armor, attacks, saves, skills and ability checks", { r: rank }) : "",
+      H("Spell resistance {sr} · damage reduction {dr}/epic · fire resistance {fire}", { sr: st.sr, dr: st.dr, fire: st.fire }),
+      st.energyImmune.length ? H("Immune to {list}", { list: st.energyImmune.map(energy).join(", ") }) : "",
+      H("Maximum hit points for each Hit Die (the hit points chosen on Classes and levels are replaced)"),
+      rank >= 1 ? H("Divine aura up to {aura}; senses to {n} mile(s); {k} remote senses", { aura: st.aura, n: st.senseMiles, k: st.remoteSenses }) : H("A quasi-deity grants no spells and has no salient divine abilities."),
+    ].filter(Boolean).map((x) => `<li>${x}</li>`).join("");
+    const box = `<fieldset><legend>${H("Divine rank {rank}: {tier}", { rank, tier: tierOf(rank) })}</legend><ul style="margin:0;padding-left:1.2em">${facts}</ul>
+      <p class="hint">${H("The other powers of the rank (aura, senses, remote sensing, automatic actions, travel, realm…) are written in the Divine Rank buff's description.")}</p></fieldset>`;
+    if (rank < 1) return head + box;
+    const ctx = divineContext(p, cat, d, findDeity);
+    const issuesOf = (s, choice) => salientIssues(s, { ...ctx, rank }, choice);
+    const missing = (ms) => ms.map((m) => {
+      switch (m.key) {
+        case "rank": return t("divine rank {min}", m);
+        case "domain": return t("the {domain} domain", { domain: m.domain });
+        case "align": return t({ good: "a good alignment", evil: "an evil alignment", lawful: "a lawful alignment", chaotic: "a chaotic alignment" }[m.align] ?? m.align);
+        case "sda": return t(SALIENT_BY_KEY.get(m.sda)?.name ?? m.sda);
+        case "anySda": return t("one of {list}", { list: m.list.map((k) => t(SALIENT_BY_KEY.get(k)?.name ?? k)).join(", ") });
+        default: return missingText(m, cat);
+      }
+    }).join(", ");
+    const domainNames = [...new Set((cat.list.domains ?? []).map((x) => String(x.en ?? x.name).replace(/\s*domain\s*$/i, "").trim()))].sort();
+    const choiceField = (s, x, i) => {
+      const c = x.choice ?? "";
+      switch (s.choice) {
+        case "energy": return `<select data-on="divChoice" data-i="${i}" style="width:14em;text-align:left">${opt("", "—", c)}${ENERGIES.map((e) => opt(e, energy(e), c)).join("")}</select>`;
+        case "skill": return `<select data-on="divChoice" data-i="${i}" style="width:14em;text-align:left">${opt("", "—", c)}${cat.skills.map((k) => opt(k.key, k.label, c)).join("")}</select>`;
+        case "ability": return `<select data-on="divChoice" data-i="${i}" style="width:14em;text-align:left">${opt("", "—", c)}${R.ABILITIES.map((a) => opt(a, abilityLabel(a), c)).join("")}</select>`;
+        case "school": return `<select data-on="divChoice" data-i="${i}" style="width:14em;text-align:left">${opt("", "—", c)}${Object.entries(SCHOOL_NAMES).map(([k, n]) => opt(t(n), t(n), c)).join("")}</select>`;
+        case "domain": return `<input type="text" data-on="divChoice" data-i="${i}" style="width:14em;text-align:left" value="${esc(c)}" list="aam2-div-domains" placeholder="${H("a domain")}">`;
+        case "weapon": return `<input type="text" data-on="divChoice" data-i="${i}" style="width:14em;text-align:left" value="${esc(c)}" placeholder="${H("a weapon (Longsword)")}">`;
+        case "metamagic": return `<input type="text" data-on="divChoice" data-i="${i}" style="width:14em;text-align:left" value="${esc(c)}" placeholder="${H("a metamagic feat")}">`;
+        case "creature": return `<input type="text" data-on="divChoice" data-i="${i}" style="width:14em;text-align:left" value="${esc(c)}" placeholder="${H("a kind of creature")}">`;
+        default: return s.choice ? `<input type="text" data-on="divChoice" data-i="${i}" style="width:14em;text-align:left" value="${esc(c)}">` : "";
+      }
+    };
+    const rows = list.map((x, i) => {
+      const s = SALIENT_BY_KEY.get(x.key);
+      if (!s) return "";
+      const ms = issuesOf(s, x.choice);
+      return `<tr><td><b>${H(s.name)}</b>${s.choice ? `<div>${choiceField(s, x, i)}</div>` : ""}</td>
+        <td class="hint">${H(s.sum)}${ms.length ? `<div class="warn">${H("Needs {missing}.", { missing: missing(ms) })}</div>` : ""}${s.req?.special ? `<div class="muted">${H("Also needs {special} (A&M can't check this).", { special: t(s.req.special) })}</div>` : ""}</td>
+        <td><button type="button" data-act="divRemove" data-i="${i}" data-tooltip="${H("Remove")}"><i class="fas fa-trash"></i></button></td></tr>`;
+    }).join("");
+    const have = new Set(list.map((x) => x.key));
+    const addOpts = [...SALIENT].sort((a, b) => t(a.name).localeCompare(t(b.name)))
+      .filter((s) => !have.has(s.key) || REPEATABLE.has(s.key))
+      .map((s) => { const ok = !issuesOf(s, null).length; return opt(s.key, `${ok ? "✓" : "✗"} ${t(s.name)}`, ""); }).join("");
+    return `${head}${box}
+      <fieldset><legend>${H("Salient divine abilities: {n} chosen (at least {rank})", { n: list.length, rank })}</legend>
+        <p class="hint">${H("At least one per divine rank (SRD). ✓: its prerequisites are met. Bonuses D35E can apply (spell resistance, damage reduction, energy resistance and immunity, Divine Skill Focus, Divine Fast Healing) go on the sheet; the others are described on their trait.")}</p>
+        <div class="form-group"><select name="divAdd">${addOpts}</select> <button type="button" data-act="divAdd"><i class="fas fa-plus"></i> ${H("Add")}</button></div>
+        ${list.length ? `<table class="aam2-t"><tbody>${rows}</tbody></table>` : ""}
+        <datalist id="aam2-div-domains">${domainNames.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      </fieldset>`;
+  }
+
   equipmentHTML() {
     const p = this.plan, d = this.d, cat = this.cat;
     if (!p.levels.length) return `<h3>${H("Equipment")}</h3><p class="hint">${H("Add levels first (Classes and levels).")}</p>`;
@@ -1425,7 +1540,7 @@ export class AdventurersWindow extends (globalThis.AxecleftTools?.AppV2 ?? found
   /* Review */
   reviewHTML() {
     const p = this.plan, d = this.d, cat = this.cat;
-    const byStep = STEPS.filter(([k]) => k !== "review").map(([k, l]) => [k, l, this.issuesFor(k)]).filter(([, , list]) => list.length);
+    const byStep = this.steps().filter(([k]) => k !== "review").map(([k, l]) => [k, l, this.issuesFor(k)]).filter(([, , list]) => list.length);
     const skills = Object.entries(d.ranks).filter(([, r]) => r > 0).map(([k, r]) => {
       const sub = p.subSkills.find((s) => s.tag === k), sk = cat.skills.find((s) => s.key === (sub ? sub.parent : k));
       return `${esc(sub ? `${sk?.label ?? sub.parent}: ${sub.name}` : sk?.label ?? k)} ${r}`;

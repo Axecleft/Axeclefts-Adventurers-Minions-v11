@@ -7,6 +7,9 @@ import { baseName } from "../core/plan.js";
 import { ensureGestalt } from "../core/gestalt.js";
 import { proficiencies } from "../core/arms.js";
 import { variantEntries, spontaneousCasting, arcaneDomainEntries } from "../core/variants.js";
+import { loadDeities } from "./deities.js";
+import { loadCustomDomains } from "./domains.js";
+import { mergeCustomDomains } from "../core/domains.js";
 
 export const MOD = "axeclefts-adventurers-minions";
 /** The id A&M had while it was "Adventurers and Minions v2" (1.14.0.x): actors and worlds made then keep their data under it. */
@@ -149,14 +152,27 @@ export async function loadCatalog({ force = false, onProgress } = {}) {
   // Domain wizard (Unearthed Arcana): the arcane domains a wizard can take instead of a school
   const arcane = variantsOn() ? arcaneDomainEntries(variants?.arcaneDomains ?? {}, (k) => `${t(k)} (${t("arcane domain")})`) : [];
   for (const e of arcane) specs.set(e.uuid, e);
+  // The GM's own domains (1.14.4.0, the Domains page): one with the name of a compendium domain replaces it
+  mergeCustomDomains(specs, loadCustomDomains(customLabel));
   cache = { races, classes, feats, specs, skills, languages, data: { profiles, names, prestige: prestige?.classes ?? {} }, list: { races: sorted(races), classes: sorted(classes), feats: sorted(feats).filter((f) => !f.special), specials: specialList(feats), domains: sorted(specs).filter((e) => e.isDomain && !e.arcane), schools: sorted(specs).filter((e) => !e.isDomain), arcaneDomains: arcane.sort((a, b) => a.label.localeCompare(b.label)) }, loadedAt: Date.now() };
   cache.features = features;
   cache.featureOptions = variantsOn() ? variants?.features ?? {} : {}; // class feature variants (whirling frenzy…)
   cache.prestigeCustom = prestigeCustom; // the GM's own prestige requirements (read each check: they can change)
   cache.prestigeOpts = prestigeOpts(cache);
+  // Deities (1.14.4.0): the built-in examples and the GM's own, read each time (the Deities page can change)
+  Object.defineProperty(cache, "deities", { get: () => loadDeities(), configurable: true, enumerable: false });
   return cache;
 }
 
+/** A custom domain's label in the builder: "Storm (custom)". */
+const customLabel = (n) => `${n} (${globalThis.AxecleftTools?.t?.("custom", null, import.meta.url) ?? "custom"})`;
+/** The Domains page changed: the catalog loaded this session takes the GM's domains again (no full reload). */
+export function refreshCustomDomains() {
+  if (!cache) return;
+  mergeCustomDomains(cache.specs, loadCustomDomains(customLabel));
+  const sorted = [...cache.specs.values()].sort((a, b) => String(a.label).localeCompare(String(b.label)));
+  cache.list.domains = sorted.filter((e) => e.isDomain && !e.arcane);
+}
 export const catalogLoaded = () => !!cache;
 /** The catalog as loaded (null before). */
 export const currentCatalog = () => cache;

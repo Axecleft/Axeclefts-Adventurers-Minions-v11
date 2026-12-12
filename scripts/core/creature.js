@@ -199,7 +199,7 @@ export function templateEffects(system = {}) {
   fx.sr = fx.sr.replace(/@(attributes\.hd\.total|item\.levels|levels)/g, "HD").replace(/\s*\+\s*/g, " + ");
   if (/@|\?/.test(fx.sr)) fx.sr = "*";
   fx.dr = (system.damageReduction ?? []).filter((d) => d?.[1]).map((d) => `${byHd(d[0])}/${d[1]}`);
-  fx.er = (system.resistances ?? []).filter((r) => r?.[1]).map((r) => ({ type: r[1], value: r[2] || r[3] ? "" : byHd(r[0]), immune: !!r[2], vulnerable: !!r[3] }));
+  fx.er = (system.resistances ?? []).filter((r) => r?.[1]).map((r) => ({ type: r[1], value: r[2] || r[3] ? "" : byHd(r[0]), immune: !!r[2], vulnerable: !!r[3], half: !!r[4] }));
   return fx;
 }
 /** The ability scores with the templates' changes (null: no score). */

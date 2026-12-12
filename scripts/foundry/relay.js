@@ -9,7 +9,7 @@
 import { MOD } from "./catalog.js";
 
 const A = () => globalThis.AxecleftTools;
-const t = (s, d) => A()?.t?.(s, d) ?? s;
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? s;
 const CHANNEL = `module.${MOD}`;
 const OWNER = () => CONST.DOCUMENT_OWNERSHIP_LEVELS?.OWNER ?? 3;
 const pending = new Map();

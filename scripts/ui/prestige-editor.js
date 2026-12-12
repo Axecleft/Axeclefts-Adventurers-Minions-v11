@@ -11,7 +11,7 @@ import * as R from "../core/rules.js";
 
 const A = () => globalThis.AxecleftTools;
 const fmt = (s, d) => (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
-const t = (s, d) => A()?.t?.(s, d) ?? fmt(s, d);
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? fmt(s, d);
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const H = (s, d) => esc(t(s, d));
 const opt = (value, label, sel) => `<option value="${esc(value)}"${String(sel ?? "") === String(value) ? " selected" : ""}>${esc(label)}</option>`;

@@ -16,7 +16,7 @@ import { loadEncounterPool, partyMembers, importActors, placeTokens, postEncount
 
 const A = () => globalThis.AxecleftTools;
 const fmt = (s, d) => (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
-const t = (s, d) => A()?.t?.(s, d) ?? fmt(s, d);
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? fmt(s, d);
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const H = (s, d) => esc(t(s, d));
 const num = (v, d = 0) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
@@ -56,7 +56,7 @@ const LOCAL_STYLE = `<style>
 .aam2 .en-card p { margin: 2px 0; }
 .aam2 .en-card .meta { font-size: 0.9em; opacity: 0.9; }
 .aam2 .en-card .acts { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
-.aam2 .en-card .acts button { flex: 0 0 auto; width: auto; padding: 0 8px; height: 1.9em; line-height: 1.7em; }
+.aam2 .en-card .acts button { flex: 0 0 auto; width: auto; padding: 0 8px; height: 1.9em; line-height: 1.7em; white-space: nowrap; }
 .aam2 .en-empty { opacity: 0.8; padding: 30px 10px; text-align: center; }
 </style>`;
 
@@ -104,7 +104,7 @@ export class EncounterWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry
     const out = this.root.querySelector('[data-part="out"]'), scroll = out.scrollTop;
     this.root.querySelector('[data-part="form"]').innerHTML = this.formHTML();
     out.innerHTML = this.outHTML(); out.scrollTop = scroll;
-    this.root.querySelector('[data-part="foot"]').innerHTML = `<span class="hint">${H("Encounter Levels, difficulty and XP follow the 3.5 rules; groups come from each creature's organization.")}</span><span class="grow"></span>
+    this.root.querySelector('[data-part="foot"]').innerHTML = `${`<button type="button" data-act="toStart" title="${H("Back to the Adventurers and Minions start page")}"><i class="fas fa-house"></i> ${H("Adventurers and Minions")}</button>`}<span class="hint">${H("Encounter Levels, difficulty and XP follow the 3.5 rules; groups come from each creature's organization.")}</span><span class="grow"></span>
       <button type="button" data-act="suggest"><i class="fas fa-dice"></i> ${this.list.length ? H("Suggest again") : H("Suggest encounters")}</button>`;
   }
 
@@ -189,6 +189,7 @@ export class EncounterWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry
     pLevel(el) { const p = this.o.party[num(el.dataset.i)]; p.level = Math.max(1, Math.round(num(el.value, 1))); p.typed = true; },
   };
   acts = {
+    toStart() { game.modules.get(MOD)?.api?.backToStart?.(this); },
     async suggest() {
       if (!this.levels().length) return ui.notifications?.warn(t("Add at least one character to the party."));
       await this.working(t("Finding encounters…"), async () => {

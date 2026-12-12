@@ -10,9 +10,10 @@ import { MOD, flagsOf, sourceOf, setSource, named, englishName, skillTarget, ski
 import { makeActor } from "./relay.js";
 import { DR_TYPES, newCreature, TYPE_RULES, CREATURE_TYPES, ABILITIES, SPEEDS, SENSES, ENERGY_LABEL, mediumDice, sizeRollFormula, sizeRollDice, avgHp, templateEffects, lycanCr, lycanMod, lycanFx, lycanSizeOk, largerSize, HYBRID_DICE } from "../core/creature.js";
 import { notesHTML, mergeNotes, describedNames, statsText, plain, outside } from "../core/creature-notes.js";
+import { detailRow } from "./creature-details.js";
 
 const A = () => globalThis.AxecleftTools;
-const t = (s, d) => A()?.t?.(s, d) ?? s;
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? s;
 const num = (v, d = 0) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
 const clone = (o) => foundry.utils.deepClone(o);
 
@@ -94,7 +95,7 @@ function typeDefaults(s) {
   const ch = (t) => (s.changes ?? []).find((c) => c?.[2] === t)?.[0] ?? "";
   return { naturalArmor: num(ch("nac")), sr: ch("spellResistance"), fortification: num(ch("fortification")), fastHealing: num(ch("fastHeal")), regeneration: ch("regen"),
     dr: (s.damageReduction ?? []).filter((d) => d?.[0] && d?.[1]).map((d) => ({ value: d[0], type: d[1] })),
-    er: (s.resistances ?? []).filter((x) => x?.[1]).map((x) => ({ value: x[0], type: x[1], immune: !!x[2], vulnerable: !!x[3] })) };
+    er: (s.resistances ?? []).filter((x) => x?.[1]).map((x) => ({ value: x[0], type: x[1], immune: !!x[2], vulnerable: !!x[3], half: !!x[4] })) };
 }
 /** Put a type's defenses into a plan (a new creature, or a new type chosen): kept defenses the user added stay. */
 export function seedType(c, e) {
@@ -106,8 +107,25 @@ export function seedType(c, e) {
   return c;
 }
 
+/**
+ * The SRD's details for a creature, ready to show: its environment, organization and treasure note in the world's
+ * language when A&M's language file has them (they are written in English in data/creature-srd.json), and the GM's own
+ * row of the Creature Details list over them. names: other names to match the GM's row by (as the world shows it).
+ */
+export function srdInfo(cat, name, names = []) {
+  const base = srdBase(cat, name);
+  const own = detailRow([name, ...names]);
+  if (!base && !own) return null;
+  const out = { ...(base ?? {}) };
+  if (base?.env) out.env = t(base.env);
+  if (base?.org) out.org = t(base.org);
+  if (base?.trText) out.trText = t(base.trText);
+  if (own?.environment) out.env = own.environment;
+  if (own?.organization) out.org = own.organization;
+  return out;
+}
 /** The SRD's details for a creature by name (D35E's bestiary names first, then the SRD's own; "Owlbear" and "Owlbear, Elder" both find Owlbear). */
-export function srdInfo(cat, name) {
+function srdBase(cat, name) {
   const b = cat?.srd?.bestiary ?? {}, s = cat?.srd?.srd ?? {};
   if (!name) return null;
   if (b[name]) return b[name];
@@ -230,7 +248,7 @@ export function readCreature(actor, cat) {
       skills: num(r.skillsPerLevel, 2), crPerHD: num(r.crPerHD, 4), hp: num(r.hp) && num(r.hp) !== avgHp(r.levels, r.hd) ? num(r.hp) : null, itemId: racial.id };
     c.defenses = {
       dr: clone(r.damageReduction ?? []).filter((d) => d?.[0] || d?.[1]).map((d) => ({ value: d[0], type: d[1] || "any" })),
-      er: clone(r.resistances ?? []).filter((x) => x?.[1]).map((x) => ({ value: x[0], type: x[1], immune: !!x[2], vulnerable: !!x[3] })),
+      er: clone(r.resistances ?? []).filter((x) => x?.[1]).map((x) => ({ value: x[0], type: x[1], immune: !!x[2], vulnerable: !!x[3], half: !!x[4] })),
       sr: changeVal(racial, "spellResistance"), fortification: num(changeVal(racial, "fortification")), fastHealing: num(changeVal(racial, "fastHeal")),
       regeneration: changeVal(racial, "regen"), ci: c.defenses.ci,
     };
@@ -332,7 +350,7 @@ async function racialData(c, existing) {
     hp: c.hd.hp !== null && c.hd.hp !== undefined && c.hd.hp !== "" ? num(c.hd.hp) : avgHp(c.hd.count, c.hd.die),
     "savingThrows.fort.value": c.hd.saves.fort, "savingThrows.ref.value": c.hd.saves.ref, "savingThrows.will.value": c.hd.saves.will,
     damageReduction: (c.defenses.dr ?? []).filter((d) => d.value).map((d) => [String(d.value), drType(d.type)]),
-    resistances: (c.defenses.er ?? []).filter((x) => x.type).map((x) => [x.immune || x.vulnerable ? "" : String(x.value ?? ""), x.type, !!x.immune, !!x.vulnerable]),
+    resistances: (c.defenses.er ?? []).filter((x) => x.type).map((x) => [x.immune || x.vulnerable ? "" : String(x.value ?? ""), x.type, !!x.immune, !!x.vulnerable, !!x.half]),
     changes: racialChanges(c, existing?.system?.changes ?? data.system?.changes),
   };
   for (const [k, v] of Object.entries(sys)) foundry.utils.setProperty(data, `system.${k}`, v);
@@ -695,11 +713,29 @@ async function previewUnsaved(c, actor = null) {
 /** The homebrew compendium, made in the world when missing (GM only). */
 export async function ensureHomebrew() {
   let pack = homebrewPack();
-  if (pack) return pack;
+  if (pack) { if (game.user?.isGM && !pack.folder) await intoAmFolder(pack); return pack; }
   if (!game.user?.isGM) throw new Error(t("Only a GM can make homebrew components."));
   const CC = foundry.documents?.collections?.CompendiumCollection ?? globalThis.CompendiumCollection ?? (typeof CompendiumCollection !== "undefined" ? CompendiumCollection : null);
   pack = await CC.createCompendium({ type: "Item", label: t("A&M Creature Components"), name: HOMEBREW, package: "world" });
+  await intoAmFolder(pack);
   return pack;
+}
+/**
+ * The world's A&M compendiums go in an "Adventurers and Minions" folder of the Compendium sidebar (made when missing),
+ * not loose at its top. A pack the GM has already put in a folder stays where it is.
+ */
+export async function tidyHomebrewFolder() { const p = homebrewPack(); if (p && game.user?.isGM && !p.folder) await intoAmFolder(p); }
+async function intoAmFolder(pack) {
+  try {
+    if (!pack || pack.folder) return;
+    const name = t("Adventurers and Minions");
+    const Folder = CONFIG.Folder?.documentClass ?? globalThis.Folder;
+    let folder = game.folders?.find((f) => f.type === "Compendium" && (f.getFlag?.(MOD, "home") || f.name === name));
+    if (!folder) folder = await Folder.create({ name, type: "Compendium", color: "#5a2a10", flags: { [MOD]: { home: true } } });
+    if (!folder) return;
+    if (typeof pack.setFolder === "function") await pack.setFolder(folder);
+    else await pack.configure({ folder: folder.id });
+  } catch (e) { console.warn(`${MOD} | compendium folder`, e); }
 }
 /** Save item data as a homebrew component (a copy in the world's A&M Creature Components). */
 export async function saveHomebrew(data, kind) {

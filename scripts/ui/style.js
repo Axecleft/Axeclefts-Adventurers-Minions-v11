@@ -18,8 +18,9 @@ export const STYLE = `<style>
 .aam2 button { width: auto; }
 
 /* Step bar */
-.aam2 nav.aam2-steps { display: flex; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--color-border-light-tertiary, #999); flex: 0 0 auto; }
-.aam2 nav.aam2-steps button { flex: 1 1 0; min-width: 0; margin: 0; padding: 4px 4px; border-radius: 4px 4px 0 0; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+.aam2 nav.aam2-steps { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px 0; border-bottom: 1px solid var(--color-border-light-tertiary, #999); flex: 0 0 auto; }
+/* Tabs keep their whole name: when the window is too narrow they wrap onto a second row instead of being cut off */
+.aam2 nav.aam2-steps button { flex: 1 1 auto; width: auto; min-width: max-content; margin: 0; padding: 4px 8px; border-radius: 4px 4px 0 0; line-height: 1.3; white-space: nowrap; position: relative; }
 .aam2 nav.aam2-steps button.active { font-weight: bold; box-shadow: inset 0 -3px 0 var(--color-warm-1, #c9593f); }
 .aam2 nav.aam2-steps button .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 4px; vertical-align: middle; }
 .aam2 nav.aam2-steps button .dot.error { background: var(--color-level-error, #c33); }
@@ -30,9 +31,9 @@ export const STYLE = `<style>
 .aam2 .aam2-body { display: flex; flex: 1 1 auto; min-height: 0; }
 .aam2 .aam2-main { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 8px 12px; }
 .aam2 .aam2-side { flex: 0 0 215px; overflow-y: auto; padding: 8px 10px; border-left: 1px solid var(--color-border-light-tertiary, #999); font-size: 0.92em; }
-.aam2 footer.aam2-foot { flex: 0 0 auto; display: flex; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--color-border-light-tertiary, #999); align-items: center; }
+.aam2 footer.aam2-foot { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 12px; border-top: 1px solid var(--color-border-light-tertiary, #999); align-items: center; }
 .aam2 footer.aam2-foot .grow { flex: 1; }
-.aam2 footer.aam2-foot button { flex: 0 0 auto; }
+.aam2 footer.aam2-foot button { flex: 0 0 auto; white-space: nowrap; }
 
 /* Forms */
 .aam2 .form-group > label:first-child { flex: 0 0 9em; }
@@ -50,6 +51,10 @@ export const STYLE = `<style>
 .aam2 .aam2-start button i { font-size: 2.2em; }
 .aam2 .aam2-prq { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 10px; }
 .aam2 .aam2-prq fieldset { margin: 4px 0; }
+/* Long text (descriptions): its label on its own line, the box the full width of the column and taller, resizable */
+.aam2 .aam2-wide { display: block; margin: 6px 0; }
+.aam2 .aam2-wide > label { display: block; font-weight: bold; margin-bottom: 2px; }
+.aam2 .aam2-wide > textarea { display: block; width: 100%; min-height: 9em; resize: vertical; box-sizing: border-box; font-family: inherit; }
 .aam2 .aam2-prq textarea { width: 100%; min-height: 3.6em; resize: vertical; }
 .aam2 .aam2-prq .row label { white-space: nowrap; }
 .aam2 .aam2-start button b { font-size: 1.15em; }

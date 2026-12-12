@@ -20,14 +20,23 @@ import {
   saveHomebrew, ensureHomebrew, blankComponent, homebrewPack, seedType, srdInfo, fillFromSrd, loadPatterns, lycanAnimals, LYCAN_PRESETS,
 } from "../foundry/creature.js";
 import { rollCreature, rng, CLIMATES, TERRAINS, CLIMATE_LABEL, TERRAIN_LABEL } from "../core/random-creature.js";
+import { openDetailsPage } from "../foundry/creature-details.js";
 import { creatureName, describeCreature } from "../core/creature-names.js";
 import { templateEffects, setCr, TREASURE_PRESETS, treasurePreset, treasureText, similarCreatures, lycanFx } from "../core/creature.js";
 
 const A = () => globalThis.AxecleftTools;
 const fmt = (s, d) => (d ? String(s).replace(/\{(\w+)\}/g, (m, k) => (d[k] ?? m)) : String(s));
-const t = (s, d) => A()?.t?.(s, d) ?? fmt(s, d);
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? fmt(s, d);
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const H = (s, d) => esc(t(s, d));
+/**
+ * A description's HTML as it is typed in the box: accented letters and other named characters shown as themselves
+ * (&eacute; → é), so a translated description reads normally. &lt; &gt; &amp; &quot; stay as they are: they are part of
+ * the HTML, and the text is saved back as HTML either way (é is valid HTML).
+ */
+const readableHtml = (html) => String(html ?? "").replace(/&(?!(?:lt|gt|amp|quot|#0*60|#0*62|#0*38|#x0*3c|#x0*3e|#x0*26);)(?:[a-z][a-z0-9]*|#\d+|#x[0-9a-f]+);/gi, (m) => {
+  const el = document.createElement("textarea"); el.innerHTML = m; return el.value;
+});
 const opt = (value, label, sel) => `<option value="${esc(value)}"${String(sel ?? "") === String(value) ? " selected" : ""}>${esc(label)}</option>`;
 const sign = (n) => (n >= 0 ? `+${n}` : `${n}`);
 const num = (v, d = 0) => (v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? d : Number(v));
@@ -36,6 +45,36 @@ const sizeLabel = (s) => loc(CONFIG.D35E?.actorSizes?.[s]) || s;
 const typeLabel = (k) => loc(CONFIG.D35E?.creatureTypes?.[k]) || k;
 const energyLabel = (k) => (ENERGY_LABEL[k] ? t(ENERGY_LABEL[k]) : String(k).replace(/^energy-/, ""));
 const MYSTERY = "icons/svg/mystery-man.svg";
+/** Search text: lower case, no accents ("Asservissement", "asservissement" and "ASSERVISSEMENT" all match). */
+const nk = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’']/g, "'").trim();
+/**
+ * The SRD bestiary's names in the world's language (1.14.7), from Babele's translation of D35E's bestiary: the creatures'
+ * names and their attacks' and abilities' ("Enslave" → "Asservissement"). The picker shows and searches these as well
+ * as the English (the index it reads is English). Empty in an English world or without Babele.
+ */
+let BESTIARY_TR = null;
+function bestiaryTr() {
+  if (BESTIARY_TR) return BESTIARY_TR;
+  const out = { items: new Map(), actors: new Map() };
+  const b = game.babele;
+  if (!b || game.i18n?.lang === "en") return (BESTIARY_TR = out);
+  let entries = null;
+  try {
+    const tc = b.translatedCompendiumFor?.("D35E.bestiary") ?? b.mappedCompendiumFor?.("D35E.bestiary") ?? b.packs?.get?.("D35E.bestiary");
+    entries = tc?.translations && Object.keys(tc.translations).length ? tc.translations
+      : (Array.isArray(b.translations) ? b.translations : []).find((x) => x.collection === "D35E.bestiary")?.entries ?? null;
+  } catch (e) { entries = null; }
+  const list = Array.isArray(entries) ? entries.map((e) => [e.id ?? e.name, e]) : Object.entries(entries ?? {});
+  for (const [en, v] of list) {
+    if (v?.name && v.name !== en) out.actors.set(nk(en), v.name);
+    for (const [ien, iv] of Object.entries(v?.items ?? {})) if (iv?.name && iv.name !== ien && !out.items.has(nk(ien))) out.items.set(nk(ien), iv.name);
+  }
+  // Babele reads its files at startup: only keep the result once there is one
+  if (list.length) BESTIARY_TR = out;
+  return out;
+}
+const trItem = (en) => bestiaryTr().items.get(nk(en)) ?? en;
+const trActor = (en) => bestiaryTr().actors.get(nk(en)) ?? en;
 const DRAFT = () => `axecleft-aam2.creature.${game.world?.id ?? "world"}`;
 const store = {
   get() { try { return JSON.parse(localStorage.getItem(DRAFT()) ?? "null"); } catch (e) { return null; } },
@@ -72,7 +111,7 @@ const LOCAL_STYLE = `<style>
 .aam2 .cb-pick .vers { margin: 4px 0 4px 1em; padding: 4px 6px; background: rgba(128,128,128,0.1); border-radius: 4px; }
 .aam2 .cb-pick .vers p { margin: 2px 0; font-size: 0.9em; }
 .aam2 .cb-tabs { display: flex; gap: 2px; flex-wrap: wrap; }
-.aam2 .cb-tabs button { flex: 0 0 auto; padding: 0 8px; height: 1.9em; }
+.aam2 .cb-tabs button { flex: 0 0 auto; padding: 0 8px; height: 1.9em; white-space: nowrap; }
 .aam2 .cb-tabs button.active { font-weight: bold; box-shadow: inset 0 -3px 0 var(--color-warm-1, #c9593f); }
 .aam2 .cb-abil { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin: 4px 0; }
 .aam2 .cb-abil label { display: block; text-align: center; font-weight: bold; }
@@ -86,12 +125,25 @@ const LOCAL_STYLE = `<style>
 .aam2 .cb-edit { border-left: 3px solid rgba(128,128,128,0.4); padding: 4px 8px; margin: 2px 0 6px; background: rgba(128,128,128,0.07); }
 .aam2 .cb-edit table.aam2-t input[type=text] { width: 8em; }
 .aam2 a.active { color: var(--color-warm-1, #c9593f); }
-.aam2 .cb-nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 16px; }
+.aam2 .cb-nums { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 16px; }
+/* Each number or choice: its label as wide as its words, the field taking the rest (lists were cut short: "Bon (comme le gue…") */
+.aam2 .cb-nums .form-group > label { flex: 0 0 auto; margin-right: 6px; }
+.aam2 .cb-nums .form-group > select, .aam2 .cb-nums .form-group > input { flex: 1 1 auto; min-width: 0; width: auto; }
 .aam2 .cb-nums .form-group > label:first-child { flex: 1 1 auto; white-space: nowrap; }
 .aam2 .cb-nums .form-group input[type=number] { flex: 0 0 5em; width: 5em; }
 .aam2 .cb-nums .form-group input[type=text] { flex: 0 0 11em; width: 11em; }
 .aam2 .cb-nums .form-group select { flex: 0 0 11em; width: 11em; }
 </style>`;
+
+
+/**
+ * A creature's size and type as one translatable pattern ("{size} {type}": "Small Dragon"), so a language whose
+ * adjectives agree with the noun can reorder or label them ("{type}, taille {size}"); subtypes in brackets after it.
+ */
+function sizeType({ size, type, subtypes } = {}) {
+  const st = t("{size} {type}", { size: sizeLabel(size), type: typeLabel(type) });
+  return esc(subtypes ? `${st} (${subtypes})` : st);
+}
 
 export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.applications.api.ApplicationV2) {
   static DEFAULT_OPTIONS = {
@@ -158,6 +210,20 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     // The step bar's dots, in place (redrawing it would swallow a click on a step made as a field is left)
     const tmp = document.createElement("div"); tmp.innerHTML = this.navHTML();
     for (const b of tmp.querySelectorAll("[data-step]")) { const old = this.root.querySelector(`nav [data-step="${b.dataset.step}"] .dot`); const nu = b.querySelector(".dot"); if (old && nu) old.className = nu.className; }
+    this.refreshSums();
+  }
+  /**
+   * The totals shown on the page itself (ability modifiers, feats and skill points), brought up to date in place after a
+   * field changes, without redrawing the page (a redraw would swallow a click on the next field).
+   */
+  refreshSums() {
+    const m = this.root?.querySelector('[data-part="main"]'), c = this.c, s = this.s;
+    if (!m || !c || !s) return;
+    for (const a of ABILITIES) { const el = m.querySelector(`[data-sum="mod.${a}"]`); if (el) el.textContent = c.abilities[a] === null ? "—" : sign(Math.floor((num(c.abilities[a]) - 10) / 2)); }
+    const max = maxRanksFor(s.hd);
+    const sk = m.querySelector('[data-sum="skills"]'); if (sk) sk.textContent = t("{spent} of {n} points · at most {max} ranks", { spent: s.skillsSpent, n: s.skillPoints, max });
+    const ft = m.querySelector('[data-sum="feats"]'); if (ft) ft.textContent = t("{taken} of {n} (1 + 1 per 3 HD)", { taken: s.featsTaken, n: s.feats });
+    for (const el of m.querySelectorAll('input[data-on="skill"]')) { el.max = max; el.classList.toggle("bad", num(el.value) > max); }
   }
   /** The step and the summary only (not the step bar or the buttons, which a click may be on its way to). */
   paintMain() {
@@ -199,6 +265,8 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     const el = ev.target;
     if (el.dataset.pickq !== undefined) { const p = this.pickOf(el.dataset.pickq); p.q = el.value; p.open = null; this.paintPicker(el.dataset.pickq); return; }
     if (el.dataset.bind && el.dataset.live !== undefined) { this.bind(el); this.paintSide(); }
+    // Skill ranks count as they are typed (the points spent and the summary follow at once)
+    else if (el.dataset.on === "skill" && this.c) { this.onChanges.skill.call(this, el); this.paintSide(); }
   }
   /** data-bind="path" in the plan; data-type="number" | "bool" | "score" (blank or – for no score). */
   bind(el) {
@@ -227,7 +295,12 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     },
     hdCount(el) { setHd(this.c, el.value); },
     crSet(el) { setCr(this.c, el.value); },
-    treasure(el) { const p = TREASURE_PRESETS[el.value]; if (p) this.c.treasure = { coins: p.coins, goods: p.goods, items: p.items }; },
+    // a preset sets the three percentages (shown greyed out); "Other" keeps them and lets the GM type their own
+    treasure(el) {
+      const p = TREASURE_PRESETS[el.value];
+      this.treasureOther = !p;
+      if (p) this.c.treasure = { coins: p.coins, goods: p.goods, items: p.items };
+    },
     type(el) {
       const e = typeEntry(this.cat, el.value);
       this.c.type = el.value;
@@ -246,7 +319,11 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
       else if (f === "count" || f === "uses") e[f] = Math.max(0, Math.round(num(el.value)));
       else e[f] = el.value;
     },
-    edField(el) { const e = this.comp(el); const d = e && this.draftOf(e); if (!d) return; foundry.utils.setProperty(d, el.dataset.f, el.value); this.touched(e); },
+    edField(el) {
+      const e = this.comp(el); const d = e && this.draftOf(e); if (!d) return;
+      foundry.utils.setProperty(d, el.dataset.f, el.value); this.touched(e);
+      if (el.dataset.f === "system.save.type") this.paint(); // the DC fields appear or go
+    },
     edDcAbility(el) { const e = this.comp(el); const d = e && this.draftOf(e); if (!d) return; foundry.utils.setProperty(d, "system.save.dcAutoAbility", el.value); if (!d.system?.save?.dcAutoType) foundry.utils.setProperty(d, "system.save.dcAutoType", /@attributes\.hd\.total \+/.test(String(d.system?.save?.dc ?? "")) && !/floor/.test(String(d.system?.save?.dc ?? "")) ? "HD" : "halfHD"); this.touched(e); },
     edDc(el) { const e = this.comp(el); const d = e && this.draftOf(e); if (!d) return; if (el.value === "auto") { foundry.utils.setProperty(d, "system.save.dcAutoType", "halfHD"); foundry.utils.setProperty(d, "system.save.dcAutoAbility", d.system?.save?.dcAutoAbility || "con"); } else { foundry.utils.setProperty(d, "system.save.dcAutoType", ""); if (/@attributes\.hd\.total/.test(String(d.system?.save?.dc ?? ""))) foundry.utils.setProperty(d, "system.save.dc", ""); } this.touched(e); },
     edPart(el) { const e = this.comp(el); const d = e && this.draftOf(e); if (!d) return; const p = d.system.damage.parts[num(el.dataset.i)]; if (p) p[num(el.dataset.f)] = el.value; this.touched(e); },
@@ -259,6 +336,8 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
   };
 
   acts = {
+    toStart() { game.modules.get(MOD)?.api?.backToStart?.(this); },
+    detailsList() { if (game.user?.isGM) openDetailsPage(); },
     restart() { this.page = "start"; this.paint(); },
     rollRandom() {
       const v = (n) => this.root.querySelector(`[name="rnd.${n}"]`)?.value ?? "";
@@ -297,7 +376,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     advDel(el) { this.c.advancement.splice(num(el.dataset.i), 1); this.paint(); },
     drAdd() { this.c.defenses.dr.push({ value: 5, type: "magic" }); this.paint(); },
     drDel(el) { this.c.defenses.dr.splice(num(el.dataset.i), 1); this.paint(); },
-    erAdd() { this.c.defenses.er.push({ value: 10, type: "energy-fire", immune: false, vulnerable: false }); this.paint(); },
+    erAdd() { this.c.defenses.er.push({ value: 10, type: "energy-fire", immune: false, vulnerable: false, half: false }); this.paint(); },
     erDel(el) { this.c.defenses.er.splice(num(el.dataset.i), 1); this.paint(); },
     ciToggle(el) { const k = el.dataset.k; const l = new Set(this.c.defenses.ci); if (l.has(k)) l.delete(k); else l.add(k); this.c.defenses.ci = [...l]; this.paint(); },
     pickOpen(el) { const id = el.closest("[data-pid]")?.dataset.pid; const p = this.pickOf(id); const i = num(el.dataset.i); p.open = p.open === i ? null : i; p.variant = 0; this.paintPicker(id); },
@@ -322,6 +401,15 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     compEdit(el) { this.editing = this.editing === el.dataset.key ? null : el.dataset.key; this.paintMain(); },
     edPartAdd(el) { const e = this.comp(el); const d = e && this.draftOf(e); if (!d) return; const parts = foundry.utils.getProperty(d, "system.damage.parts") ?? []; parts.push(["", null, "energy-acid"]); foundry.utils.setProperty(d, "system.damage.parts", parts); this.touched(e); this.paintMain(); },
     edPartDel(el) { const e = this.comp(el); const d = e && this.draftOf(e); if (!d) return; d.system.damage.parts.splice(num(el.dataset.i), 1); this.touched(e); this.paintMain(); },
+    // fixed dice (written as they are) or Medium dice that D35E scales; only plain dice (1d8, 2d6) can scale
+    compFixed(el) {
+      const e = this.c.components.find((x) => x.key === el.dataset.key); if (!e) return;
+      if (e.fixed) {
+        if (!/^\s*\d+d\d+\s*$/i.test(e.dice ?? "")) return ui.notifications?.warn(t("Only plain dice such as 1d8 or 2d6 can scale with size; {dice} stays fixed.", { dice: e.dice }));
+        e.fixed = false;
+      } else e.fixed = true;
+      this.paint();
+    },
     compScale(el) { const e = this.c.components.find((x) => x.key === el.dataset.key); if (!e) return; const med = mediumDice(e.dice, this.c.sizeRead ?? this.c.size); /* the dice are as the creature had them, at the size it was read at */ if (med) { e.dice = med; e.fixed = false; } else ui.notifications?.warn(t("{dice} isn't on D35E's size table: type the Medium dice instead.", { dice: e.dice })); this.paint(); },
     compSheet(el) { const e = this.c.components.find((x) => x.key === el.dataset.key); const doc = e?.id && (this.actor ?? this.source)?.items?.get(e.id); doc?.sheet?.render(true); },
     async compHomebrew(el) {
@@ -434,6 +522,14 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     async apply(btn) { return this.finish(btn); },
     useSimilarCr(el) { setCr(this.c, num(el.dataset.cr)); this.paint(); },
     openSimilar(el) { fromUuid(`Compendium.D35E.bestiary.Actor.${el.dataset.id}`).then((a) => a?.sheet?.render(true)); },
+    // the hit points its Hit Dice roll (Constitution is D35E's to add)
+    rollHp() {
+      const n = Math.max(1, Math.floor(num(this.c.hd.count, 1))), die = Math.max(1, num(this.c.hd.die, 8));
+      let hp = 0;
+      for (let i = 0; i < n; i++) hp += 1 + Math.floor(Math.random() * die);
+      this.c.hd.hp = hp;
+      this.paint();
+    },
     useCr() { if (this.pv?.cr) { this.c.cr = this.pv.cr; this.paint(); } },
   };
 
@@ -458,7 +554,8 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
       this.pv = null;
       if (!inWorld) this.c.name = doc.name;
       // The SRD's environment, organization, treasure, level adjustment and advancement, where the actor has none
-      const info = srdInfo(this.cat, doc.name);
+      const en = A()?.enName?.(doc, { pack: doc.pack }) || doc.name; // the SRD's data is by English name (Babele: "Méphite de glace" is the Ice Mephit)
+      const info = srdInfo(this.cat, en, [doc.name]);
       this.srdFilled = fillFromSrd(this.c, info);
       if (info?.trText) this.c.treasureNote = info.trText;
     });
@@ -512,12 +609,24 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
       for (const p of x.parts) { const got = await componentData(p.ref); if (got) { autoDc(got.data); const e = entryFrom(got.data, p.kind); e.group = p.kind === "special" ? "attack" : "quality"; c.components.push(e); } }
       c.feats = x.feats.map((f) => ({ key: foundry.utils.randomID(), id: null, uuid: f.uuid, name: f.name }));
       // Its base's organization and treasure (the SRD's)
-      const info = srdInfo(this.cat, x.base.n);
+      // Names, subtypes and alignment as the world shows them (a translated Bestiary, Babele): read from its base creature
+      const shown = await this.bestiaryNames();
+      const baseHit = shown.get(x.base.n.toLowerCase());
+      if (baseHit && baseHit.display !== x.base.n) {
+        try {
+          const doc = await game.packs.get("D35E.bestiary")?.getDocument(baseHit._id);
+          const d = doc?.system?.details ?? {};
+          if (c.subtypes && d.type && d.type !== "None") c.subtypes = d.type;
+          if (c.alignment && d.alignment) c.alignment = d.alignment;
+        } catch (e) { /* keep the SRD's words */ }
+      }
+      const info = srdInfo(this.cat, x.base.n, [baseHit?.display]);
       fillFromSrd(c, info);
       if (info?.trText) c.treasureNote = info.trText;
       this.mode = "new"; this.actor = null; this.source = null; this.reset();
       this.c = c;
-      this.random = { base: x.base.n, donors: x.donors.map((d) => d.n), notes: x.notes };
+      const showName = (n) => shown.get(String(n).toLowerCase())?.display ?? n;
+      this.random = { base: showName(x.base.n), donors: x.donors.map((d) => showName(d.n)), notes: x.notes };
       return true;
     });
     if (ok) this.go("basics");
@@ -527,6 +636,17 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     if (group) e.group = group;
     if (kind === "natural") { const same = this.c.components.find((x) => x.kind === "natural" && x.name === e.name && x.on !== false); if (same) { same.count = num(same.count, 1) + 1; return; } }
     this.c.components.push(e);
+  }
+  /** English Bestiary name (lower case) → { _id, display }: the names as the world shows them (Babele), for a random creature. */
+  async bestiaryNames() {
+    if (this._shownNames) return this._shownNames;
+    const out = new Map();
+    try {
+      const p = game.packs.get("D35E.bestiary");
+      const idx = p ? (A()?.enIndex ? await A().enIndex(p) : [...await p.getIndex()]) : [];
+      for (const e of idx) out.set(String(e.name).toLowerCase(), { _id: e._id, display: e.display ?? e.name });
+    } catch (e) { /* English names */ }
+    return (this._shownNames = out);
   }
   /** The bestiary's creatures (for "start from" and "copy from"), from D35E's Bestiary index. */
   async bestiary() {
@@ -571,7 +691,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     }).join("");
   }
   footHTML() {
-    if (this.page === "start" || !this.c) return `<span class="grow"></span><button type="button" data-act="hbReload"><i class="fas fa-rotate"></i> ${H("Reload components")}</button>`;
+    if (this.page === "start" || !this.c) return `${`<button type="button" data-act="toStart" title="${H("Back to the Adventurers and Minions start page")}"><i class="fas fa-house"></i> ${H("Adventurers and Minions")}</button>`}<span class="grow"></span><button type="button" data-act="hbReload"><i class="fas fa-rotate"></i> ${H("Reload components")}</button>`;
     const i = STEPS.findIndex(([k]) => k === this.page);
     const edit = this.mode === "edit";
     return `<button type="button" data-act="restart"><i class="fas fa-house"></i> ${H("Start page")}</button><span class="grow"></span>
@@ -625,6 +745,8 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
   /* Basics */
   basicsHTML() {
     const c = this.c;
+    // the treasure list's choice: a preset when the percentages match one, unless the GM chose "Other"
+    const tSel = this.treasureOther ? "" : treasurePreset(c.treasure);
     return `${this.banner()}<h3>${H("Basics")}</h3>
       <div class="cols2"><div>
         <div class="form-group"><label>${H("Name")}</label><input type="text" data-bind="name" data-live value="${esc(c.name)}"><button type="button" data-act="reName" title="${H("New name")}" style="flex:0 0 auto;width:auto"><i class="fas fa-dice"></i> ${H("New name")}</button></div>
@@ -635,10 +757,11 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
         <div class="form-group"><label>${H("Alignment")}</label><input type="text" data-bind="alignment" value="${esc(c.alignment)}" placeholder="${H("e.g. Usually chaotic evil")}"></div>
         <div class="form-group"><label>${H("Environment")}</label><input type="text" data-bind="environment" value="${esc(c.environment)}"></div>
         <div class="form-group"><label>${H("Organization")}</label><input type="text" data-bind="organization" value="${esc(c.organization)}" placeholder="${H("e.g. Solitary, pair, or pack (3–6)")}"></div>
-        <div class="form-group"><label>${H("Treasure")}</label><select data-on="treasure">${Object.entries(TREASURE_PRESETS).map(([k, p]) => opt(k, t(p.label), treasurePreset(c.treasure))).join("")}${opt("", t("Other (below)"), treasurePreset(c.treasure))}</select></div>
-        <div class="form-group"><label></label><span class="hint">${H("Coins")} <input type="number" min="0" step="10" data-bind="treasure.coins" data-type="number" data-redraw value="${esc(c.treasure?.coins ?? 100)}" style="width:4.5em">%
-          ${H("Goods")} <input type="number" min="0" step="10" data-bind="treasure.goods" data-type="number" data-redraw value="${esc(c.treasure?.goods ?? 100)}" style="width:4.5em">%
-          ${H("Items")} <input type="number" min="0" step="10" data-bind="treasure.items" data-type="number" data-redraw value="${esc(c.treasure?.items ?? 100)}" style="width:4.5em">%</span></div>
+        ${game.user?.isGM ? `<p class="hint">${H("Environment and organization come from the SRD; your own (or translated) wording for a creature goes on the Creature Details list.")} <a data-act="detailsList"><i class="fas fa-list"></i> ${H("Creature Details list")}</a></p>` : ""}
+        <div class="form-group"><label>${H("Treasure")}</label><select data-on="treasure">${Object.entries(TREASURE_PRESETS).map(([k, p]) => opt(k, t(p.label), tSel)).join("")}${opt("", t("Other (below)"), tSel)}</select></div>
+        <div class="form-group"><label></label><span class="hint">${H("Coins")} <input type="number" min="0" step="10" data-bind="treasure.coins" data-type="number" data-redraw ${tSel ? "disabled" : ""} value="${esc(c.treasure?.coins ?? 100)}" style="width:4.5em">%
+          ${H("Goods")} <input type="number" min="0" step="10" data-bind="treasure.goods" data-type="number" data-redraw ${tSel ? "disabled" : ""} value="${esc(c.treasure?.goods ?? 100)}" style="width:4.5em">%
+          ${H("Items")} <input type="number" min="0" step="10" data-bind="treasure.items" data-type="number" data-redraw ${tSel ? "disabled" : ""} value="${esc(c.treasure?.items ?? 100)}" style="width:4.5em">%</span></div>
         <p class="hint">${c.treasureNote ? `${H("The SRD says")}: <i>${esc(c.treasureNote)}</i>. ` : ""}${H("Treasure is % of the standard amount for its CR (100 = standard), as D35E's treasure generator reads it.")}</p>
         <div class="form-group"><label>${H("Level adjustment")}</label><input type="number" min="0" data-bind="la" value="${esc(c.la)}" placeholder="—" style="flex:0 0 5em"></div>
         <p class="hint">${H("Level adjustment goes on a D35E race item named after the creature (made when it has one), with its type and subtypes; D35E adds it, and its templates' level adjustment, to the creature's effective level.")}</p>
@@ -649,7 +772,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
         <div class="form-group"><label>${H("Portrait")}</label><img src="${esc(c.img || MYSTERY)}" data-act="image" data-key="img" style="max-width:150px;max-height:150px;cursor:pointer;border:none"></div>
         <div class="form-group"><label>${H("Token")}</label><img src="${esc(c.token || c.img || MYSTERY)}" data-act="image" data-key="token" style="max-width:100px;max-height:100px;cursor:pointer;border:none"></div>
       </div></div>
-      <div class="form-group"><label>${H("Description")}</label><textarea data-bind="description" rows="4" style="flex:1;min-height:5em" placeholder="${H("What it looks like, how it behaves, where it fits in your world (the sheet's Biography).")}">${esc(c.description ?? "")}</textarea></div>
+      <div class="aam2-wide"><label>${H("Description")}</label><textarea data-bind="description" rows="8" placeholder="${H("What it looks like, how it behaves, where it fits in your world (the sheet's Biography).")}">${esc(readableHtml(c.description ?? ""))}</textarea></div>
       <div class="row"><button type="button" data-act="describe" style="flex:0 0 auto;width:auto"><i class="fas fa-feather-pointed"></i> ${H("Describe it")}</button>
         <span class="hint">${H("A short starting description from its size, type, attacks, abilities and environment; press again for another, then edit it as you like.")}</span></div>`;
   }
@@ -682,9 +805,9 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
         <div class="form-group"><label>${H("Will")}</label>${sv("will")}</div>
         <div class="form-group"><label>${H("Skill points per HD")}</label><input type="number" min="0" data-bind="hd.skills" data-type="number" value="${esc(c.hd.skills)}"></div>
         <div class="form-group"><label>${H("CR per added HD")}</label><input type="number" data-bind="hd.crPerHD" data-type="number" min="1" value="${esc(c.hd.crPerHD)}"></div>
-        <div class="form-group"><label>${H("Hit points")}</label><input type="number" min="0" data-bind="hd.hp" data-type="optnum" value="${esc(c.hd.hp ?? "")}" placeholder="${H("average")}"></div>
+        <div class="form-group"><label>${H("Hit points")}</label><input type="number" min="0" step="1" data-bind="hd.hp" data-type="optnum" value="${esc(c.hd.hp ?? "")}" placeholder="${H("average")}"> <button type="button" data-act="rollHp" title="${H("Roll {n}d{die} for its hit points", { n: num(c.hd.count, 1), die: c.hd.die })}"><i class="fas fa-dice"></i> ${H("Roll")}</button></div>
       </div>
-      <p class="hint">${H("Hit points: the dice only (Constitution is added by D35E); blank for the average ({hp} with Con).", { hp: s.hp })}</p>
+      <p class="hint">${H("Hit points: a number, the total its Hit Dice rolled, without Constitution (D35E adds it). Roll rolls them for you; blank: the average ({hp} with Con).", { hp: s.hp })}</p>
       <h3>${H("Advancement")}</h3>
       <p class="hint">${H("D35E's Advance button (on the NPC sheet) reads this table: adding HD into a larger size's range grows the creature and changes its Str, Dex, Con, natural armor and CR. Changing Hit Dice here does the same.")}</p>
       <table class="aam2-t"><tr><th>${H("From HD")}</th><th>${H("To HD")}</th><th>${H("Size")}</th><th></th></tr>
@@ -694,7 +817,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
       <button type="button" data-act="advAdd"><i class="fas fa-plus"></i> ${H("Add a row")}</button> <span class="hint">${esc(advancementText(c.advancement, sizeLabel))}</span>
       <h3>${H("Ability scores")}</h3>
       <p class="hint">${H("Leave a score blank (or type –) for none: constructs and undead have no Constitution, mindless creatures no Intelligence.")}</p>
-      <div class="cb-abil">${ABILITIES.map((a) => `<div><label>${esc(t(a.toUpperCase()))}</label><input type="text" data-bind="abilities.${a}" data-type="score" data-live value="${c.abilities[a] === null ? "–" : esc(c.abilities[a])}"><small>${c.abilities[a] === null ? "—" : sign(Math.floor((num(c.abilities[a]) - 10) / 2))}</small></div>`).join("")}</div>`;
+      <div class="cb-abil">${ABILITIES.map((a) => `<div><label>${esc(t(a.toUpperCase()))}</label><input type="text" data-bind="abilities.${a}" data-type="score" data-live value="${c.abilities[a] === null ? "–" : esc(c.abilities[a])}"><small data-sum="mod.${a}">${c.abilities[a] === null ? "—" : sign(Math.floor((num(c.abilities[a]) - 10) / 2))}</small></div>`).join("")}</div>`;
   }
 
   /* Templates */
@@ -707,7 +830,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
       if (fx.nac) b.push(t("natural armor {n}", { n: sign(fx.nac) }));
       if (fx.sr) b.push(t("SR {sr}", { sr: fx.sr }));
       if (fx.dr?.length) b.push(t("DR {dr}", { dr: fx.dr.join(", ") }));
-      if (fx.er?.length) b.push(fx.er.map((r) => (r.immune ? t("immune to {e}", { e: energyLabel(r.type) }) : r.vulnerable ? t("vulnerable to {e}", { e: energyLabel(r.type) }) : `${energyLabel(r.type)} ${r.value}`)).join(", "));
+      if (fx.er?.length) b.push(fx.er.map((r) => (r.immune ? t("immune to {e}", { e: energyLabel(r.type) }) : r.vulnerable ? t("vulnerable to {e}", { e: energyLabel(r.type) }) : r.half ? t("half damage from {e}", { e: energyLabel(r.type) }) + (Number(r.value) ? ` (${energyLabel(r.type)} ${r.value})` : "") : `${energyLabel(r.type)} ${r.value}`)).join(", "));
       if (fx.cr) b.push(t("CR {n}", { n: sign(fx.cr) }));
       if (fx.la) b.push(t("LA {n}", { n: sign(fx.la) }));
       return b.join(" · ").replace(/\*/g, t("(by HD)"));
@@ -741,6 +864,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
   /* Attacks */
   attacksHTML() {
     const c = this.c, s = this.s;
+    if (!damageTypesRead) loadDamageTypes().then((changed) => { if (changed) this.paint(); });
     const nat = c.components.filter((x) => x.kind === "natural");
     const spec = c.components.filter((x) => groupOf(x) === "attack");
     return `${this.banner()}<h3>${H("Natural attacks")}</h3>
@@ -748,8 +872,9 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
       <table class="aam2-t"><tr><th>${H("Attack")}</th><th class="n">${H("How many")}</th><th>${H("Medium dice")}</th><th class="n">${H("At its size")}</th><th>${H("Kind")}</th><th class="n" title="${H("An attack bonus of its own (an enhancement or racial bonus), as D35E's Attack Roll Bonus; a number or a formula.")}">${H("Bonus")}</th><th class="n">${H("Attack")}</th><th></th></tr>
         ${nat.map((e) => { const a = s.attacks.find((x) => x.name === e.name); return `<tr><td><img src="${esc(e.img)}" width="20" height="20" style="vertical-align:middle;border:none"> <input type="text" class="wide" style="width:9em" data-on="compField" data-key="${e.key}" data-f="name" value="${esc(e.name)}"></td>
           <td class="n"><input type="number" min="1" data-on="compField" data-key="${e.key}" data-f="count" value="${esc(e.count ?? 1)}"></td>
-          <td>${e.fixed ? `<span title="${H("Fixed dice: they don't change with size")}">${esc(e.dice || "—")}</span> <a data-act="compScale" data-key="${e.key}" title="${H("Scale with size")}"><i class="fas fa-up-right-and-down-left-from-center"></i></a>` : `<input type="text" data-on="compField" data-key="${e.key}" data-f="dice" value="${esc(e.dice)}">`}</td>
-          <td class="n">${e.fixed ? "" : esc(a?.dice ?? "")}</td>
+          <td style="white-space:nowrap"><input type="text" data-on="compField" data-key="${e.key}" data-f="dice" value="${esc(e.dice)}" ${e.fixed ? `title="${H("Fixed dice: they don't change with size")}"` : ""}>
+            <a data-act="compFixed" data-key="${e.key}" title="${e.fixed ? H("Fixed dice: they don't change with size. Click to scale them with size.") : H("Scales with size. Click to fix the dice (for damage such as 1d8+5 that doesn't change with size).")}"><i class="fas ${e.fixed ? "fa-lock" : "fa-lock-open"}"></i></a></td>
+          <td class="n">${e.fixed ? `<span title="${H("Fixed dice: they don't change with size")}">${esc(e.dice || "—")}</span>` : esc(a?.dice ?? "")}</td>
           <td><select data-on="compField" data-key="${e.key}" data-f="primary">${opt("primary", t("Primary"), e.primary !== false ? "primary" : "secondary")}${opt("secondary", t("Secondary"), e.primary !== false ? "primary" : "secondary")}</select></td>
           <td class="n"><input type="text" style="width:3.5em" data-on="compField" data-key="${e.key}" data-f="attackBonus" value="${esc(e.attackBonus ?? "")}" placeholder="+0"></td>
           <td class="n">${a ? `${sign(a.bonus)} (${esc(a.dice)}${a.dmgMod ? sign(a.dmgMod) : ""}${extraDamage(e, this)})` : ""}</td><td class="n">${this.compButtons(e)}</td></tr>${this.editing === e.key ? `<tr><td colspan="8">${this.editorHTML(e)}</td></tr>` : ""}`; }).join("") || `<tr><td colspan="8" class="hint">${H("None yet.")}</td></tr>`}
@@ -776,7 +901,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     const s = d.system ?? {}, k = e.key, isAtk = d.type === "attack", nat = e.kind === "natural";
     const parts = s.damage?.parts ?? [];
     const dmgRow = (p, i) => `<tr><td>${nat && i === 0 ? `<span class="hint">${H("Its dice (above)")}</span>` : `<input type="text" data-on="edPart" data-key="${k}" data-i="${i}" data-f="0" value="${esc(p?.[0] ?? "")}" placeholder="2d4">`}</td>
-      <td><select data-on="edPart" data-key="${k}" data-i="${i}" data-f="2">${DAMAGE_TYPES.map(([v, l]) => opt(v, t(l), p?.[2] ?? "")).join("")}${DAMAGE_TYPES.some(([v]) => v === (p?.[2] ?? "")) ? "" : opt(p?.[2], p?.[2], p?.[2])}</select></td>
+      <td><select data-on="edPart" data-key="${k}" data-i="${i}" data-f="2">${DAMAGE_TYPES.map((d) => opt(d[0], dmgLabel(d), p?.[2] ?? "")).join("")}${DAMAGE_TYPES.some(([v]) => v === (p?.[2] ?? "")) ? "" : opt(p?.[2], p?.[2], p?.[2])}</select></td>
       <td class="n">${nat && i === 0 ? "" : `<a data-act="edPartDel" data-key="${k}" data-i="${i}"><i class="fas fa-trash"></i></a>`}</td></tr>`;
     const saves = Object.entries(CONFIG.D35E?.savingThrowTypes ?? {});
     // Automatic: D35E's own (dcAutoType) or the formula the builder writes in its place (see writeNotes)
@@ -791,7 +916,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
           ${auto ? `<div class="form-group"><label>${H("DC ability")}</label><select data-on="edDcAbility" data-key="${k}">${ABILITIES.map((a) => opt(a, t(a.toUpperCase()), s.save?.dcAutoAbility ?? "con")).join("")}</select></div>`
             : `<div class="form-group"><label>${H("DC")}</label><input type="text" data-on="edField" data-key="${k}" data-f="system.save.dc" value="${esc(s.save?.dc ?? "")}"></div>`}` : ""}
       </div>
-      <div class="form-group"><label>${H("Description")}</label><textarea data-on="edField" data-key="${k}" data-f="system.description.value" rows="4" style="flex:1;min-height:5em">${esc(s.description?.value ?? "")}</textarea></div>
+      <div class="aam2-wide"><label>${H("Description")}</label><textarea data-on="edField" data-key="${k}" data-f="system.description.value" rows="8">${esc(readableHtml(s.description?.value ?? ""))}</textarea></div>
       <p class="hint">${e.id ? H("These changes go on the actor's item with Apply changes. For anything else, open its sheet.") : H("Anything else (uses, range, changes, notes) is on its sheet once the creature is made, or on the homebrew copy's sheet.")}</p>
       <div class="row"><span class="hint" style="flex:1">${H("Each change is kept as soon as you leave the field.")}</span><button type="button" data-act="compEdit" data-key="${k}"><i class="fas fa-check"></i> ${H("Done")}</button></div>
     </div>`;
@@ -817,16 +942,19 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
   /* The component picker */
   pickRows(id) {
     const kinds = this.pickKinds[id] ?? [];
-    const q = (this.pickOf(id).q ?? "").trim().toLowerCase();
+    const q = nk(this.pickOf(id).q ?? "");
     const rows = [];
     const want = (k) => kinds.includes(k);
     for (const h of this.cat?.homebrew ?? []) if (want(h.kind)) rows.push({ name: h.name, kind: h.kind, uuid: h.uuid, img: h.img, src: "homebrew" });
     for (const n of this.cat?.natural ?? []) if (want(n.kind)) rows.push({ name: n.name, kind: n.kind, uuid: n.uuid, img: n.img, src: "d35e", note: n.dice ? t("{dice} (Medium)", { dice: n.dice }) : "" });
     for (const r of this.cat?.racial ?? []) if (want(r.kind)) rows.push({ name: r.name, kind: r.kind, uuid: r.uuid, img: r.img, src: "racial" });
-    for (const e of this.cat?.index ?? []) if (want(e.k)) rows.push({ name: e.n, kind: e.k, src: "srd", variants: e.v, count: e.c });
+    for (const e of this.cat?.index ?? []) if (want(e.k)) rows.push({ name: trItem(e.n), en: e.n, kind: e.k, src: "srd", variants: e.v, count: e.c });
     for (const e of this.cat?.templates ?? []) if (want("template")) rows.push({ name: e.name, kind: "template", uuid: e.uuid, img: e.img, src: e.src, note: e.src === "other" ? e.pack : "" });
-    const filtered = q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows;
-    return filtered.sort((a, b) => (q ? (a.name.toLowerCase().startsWith(q) ? 0 : 1) - (b.name.toLowerCase().startsWith(q) ? 0 : 1) : 0) || a.name.localeCompare(b.name)).slice(0, 60);
+    // the shown name (French…) or the English one
+    const hit = (r) => nk(r.name).includes(q) || (r.en && nk(r.en).includes(q));
+    const starts = (r) => (nk(r.name).startsWith(q) || (r.en && nk(r.en).startsWith(q)) ? 0 : 1);
+    const filtered = q ? rows.filter(hit) : rows;
+    return filtered.sort((a, b) => (q ? starts(a) - starts(b) : 0) || a.name.localeCompare(b.name, game.i18n?.lang)).slice(0, 60);
   }
   pickerHTML(kinds, id = kinds.join("-"), group = null) {
     this.pickKinds[id] = kinds; this.pickGroup[id] = group;
@@ -840,10 +968,10 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     return rows.map((r, i) => {
       const open = p.open === i && r.variants;
       const v = r.variants?.[p.variant] ?? r.variants?.[0];
-      return `<div class="r"><span class="nm">${r.img ? `<img src="${esc(r.img)}" width="18" height="18" style="vertical-align:middle;border:none"> ` : ""}${esc(r.name)}<small>${H(SOURCE_LABEL[r.src])}${(this.pickKinds[id] ?? []).length > 1 ? ` · ${H(KIND_LABEL[r.kind])}` : ""}${r.variants ? ` · ${r.variants.length > 1 ? H("{n} versions", { n: r.variants.length }) : esc(r.variants[0].src.join(", "))}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</small></span>
+      return `<div class="r"><span class="nm"${r.en && r.en !== r.name ? ` title="${esc(r.en)}"` : ""}>${r.img ? `<img src="${esc(r.img)}" width="18" height="18" style="vertical-align:middle;border:none"> ` : ""}${esc(r.name)}<small>${H(SOURCE_LABEL[r.src])}${(this.pickKinds[id] ?? []).length > 1 ? ` · ${H(KIND_LABEL[r.kind])}` : ""}${r.variants ? ` · ${r.variants.length > 1 ? H("{n} versions", { n: r.variants.length }) : esc(r.variants[0].src.map(trActor).join(", "))}` : ""}${r.note ? ` · ${esc(r.note)}` : ""}</small></span>
         ${r.variants && r.variants.length > 1 ? `<button type="button" data-act="pickOpen" data-i="${i}">${open ? H("Close") : H("Versions")}</button>` : ""}
         <button type="button" data-act="pickAdd" data-i="${i}"><i class="fas fa-plus"></i> ${H("Add")}</button></div>
-        ${open ? `<div class="vers"><select data-on="variant">${r.variants.map((x, j) => opt(j, `${x.src.join(", ")}${x.c > x.src.length ? ` +${x.c - x.src.length}` : ""}${x.d ? ` · ${x.d}` : ""}`, p.variant)).join("")}</select>
+        ${open ? `<div class="vers"><select data-on="variant">${r.variants.map((x, j) => opt(j, `${x.src.map(trActor).join(", ")}${x.c > x.src.length ? ` +${x.c - x.src.length}` : ""}${x.d ? ` · ${x.d}` : ""}`, p.variant)).join("")}</select>
           ${v?.txt ? `<p>${esc(v.txt)}</p>` : ""}</div>` : ""}`;
     }).join("");
   }
@@ -884,6 +1012,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
         <td><input type="number" min="0" data-bind="defenses.er.${i}.value" data-type="number" value="${esc(r.value)}" ${r.immune || r.vulnerable ? "disabled" : ""}></td>
         <td><label><input type="checkbox" data-bind="defenses.er.${i}.immune" ${r.immune ? "checked" : ""}> ${H("Immune")}</label></td>
         <td><label><input type="checkbox" data-bind="defenses.er.${i}.vulnerable" ${r.vulnerable ? "checked" : ""}> ${H("Vulnerable")}</label></td>
+        <td><label title="${H("Takes half damage from this energy (D35E's Half)")}"><input type="checkbox" data-bind="defenses.er.${i}.half" ${r.half ? "checked" : ""}> ${H("Half damage")}</label></td>
         <td class="n"><a data-act="erDel" data-i="${i}"><i class="fas fa-trash"></i></a></td></tr>`).join("")}</table>
       <button type="button" data-act="erAdd"><i class="fas fa-plus"></i> ${H("Add energy resistance")}</button>
       ${conds.length ? `<h4>${H("Immune to")}</h4><div class="cb-tabs">${conds.map(([k, l]) => `<button type="button" data-act="ciToggle" data-k="${esc(k)}" class="${d.ci.includes(k) ? "active" : ""}">${esc(loc(l))}</button>`).join("")}</div>` : ""}`;
@@ -925,7 +1054,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     return `${this.banner()}<h3>${H("Spell-like abilities")}</h3>
       <p class="hint">${H("Any spell or power, in the NPC's Spell-likes book (caster level = its Hit Dice, save DCs from Charisma, as in the SRD bestiary). 0 uses a day = at will.")}</p>
       <table class="aam2-t"><tr><th>${H("Spell")}</th><th class="n">${H("Uses a day")}</th><th></th></tr>${list.map((e) => `<tr><td><img src="${esc(e.img)}" width="20" height="20" style="vertical-align:middle;border:none"> ${esc(e.name)}</td>
-        <td class="n"><input type="number" min="0" data-on="compField" data-key="${e.key}" data-f="uses" value="${e.uses === null || e.uses === undefined ? "" : esc(e.uses)}"> <span class="hint">${e.uses === null || e.uses === undefined ? H("as on its sheet") : num(e.uses) ? "" : H("At will")}</span></td><td class="n">${this.compButtons(e)}</td></tr>`).join("") || `<tr><td colspan="3" class="hint">${H("None yet.")}</td></tr>`}</table>
+        <td class="n"><input type="number" min="0" data-on="compField" data-key="${e.key}" data-f="uses" value="${e.uses === null || e.uses === undefined ? "" : esc(e.uses)}"> <span class="hint">${e.uses === null || e.uses === undefined ? H("as on its sheet") : num(e.uses) ? "" : H("At will")}</span></td><td class="n">${this.compButtons(e)}</td></tr>${this.editing === e.key ? `<tr><td colspan="3">${this.editorHTML(e)}</td></tr>` : ""}`).join("") || `<tr><td colspan="3" class="hint">${H("None yet.")}</td></tr>`}</table>
       <div class="cb-pick">${rows === null ? `<button type="button" data-act="loadSpells"><i class="fas fa-book"></i> ${H("Find spells and powers")}</button>`
         : `<div class="row"><i class="fas fa-magnifying-glass"></i><input type="text" name="sla.q" value="${esc(this.slaQ ?? "")}" data-slaq placeholder="${H("A spell's name")}" style="flex:1">${clearBtn("sla")}</div>
         <div class="res">${rows.map((r, i) => `<div class="r"><span class="nm"><img src="${esc(r.img)}" width="18" height="18" style="vertical-align:middle;border:none"> ${esc(r.name)}<small>${esc(r.pack)}${r.level !== null ? ` · ${H("level {n}", { n: r.level })}` : ""}</small></span><button type="button" data-act="slaAdd" data-i="${i}"><i class="fas fa-plus"></i> ${H("Add")}</button></div>`).join("") || `<p class="hint">${(this.slaQ ?? "").trim() ? H("Nothing found.") : H("Type to search.")}</p>`}</div>`}</div>
@@ -952,13 +1081,13 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     const feats = this.amCat ? [...this.amCat.feats.values()].filter((f) => f.featType === "feat" && (!q || f.name.toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 40) : null;
     const skills = Object.entries(CONFIG.D35E?.skills ?? {}).map(([k, l]) => [k, loc(l)]).sort((a, b) => a[1].localeCompare(b[1]));
     const max = maxRanksFor(s.hd);
-    return `${this.banner()}<h3>${H("Feats")} <small class="hint">${H("{taken} of {n} (1 + 1 per 3 HD)", { taken: s.featsTaken, n: s.feats })}</small></h3>
+    return `${this.banner()}<h3>${H("Feats")} <small class="hint" data-sum="feats">${H("{taken} of {n} (1 + 1 per 3 HD)", { taken: s.featsTaken, n: s.feats })}</small></h3>
       <table class="aam2-t">${c.feats.map((f) => `<tr><td>${esc(featLabel(f))}</td><td>${!f.id && f.choiceDef ? this.featChoiceHTML(f) : ""}</td><td class="n"><a data-act="featDel" data-key="${f.key}"><i class="fas fa-trash"></i></a></td></tr>`).join("") || `<tr><td class="hint">${H("None yet.")}</td></tr>`}</table>
       <div class="cb-pick">${feats === null ? `<button type="button" data-act="loadFeats"><i class="fas fa-star"></i> ${H("Find feats")}</button>`
         : `<div class="row"><i class="fas fa-magnifying-glass"></i><input type="text" name="feat.q" value="${esc(this.featQ ?? "")}" data-featq placeholder="${H("A feat's name")}" style="flex:1">${clearBtn("feat")}</div>
         <div class="res">${feats.map((f) => `<div class="r"><span class="nm">${esc(f.name)}</span><button type="button" data-act="featAdd" data-uuid="${esc(f.uuid)}"><i class="fas fa-plus"></i> ${H("Add")}</button></div>`).join("")}</div>`}</div>
       <p class="hint">${H("Feat prerequisites aren't checked here; monsters often take feats like Multiattack, Improved Natural Attack and Flyby Attack. Weapon Focus and the like offer the creature's own attacks (Slam, Bite…) as well as weapons.")}</p>
-      <h3>${H("Skills")} <small class="hint">${H("{spent} of {n} points · at most {max} ranks", { spent: s.skillsSpent, n: s.skillPoints, max })}</small></h3>
+      <h3>${H("Skills")} <small class="hint" data-sum="skills">${H("{spent} of {n} points · at most {max} ranks", { spent: s.skillsSpent, n: s.skillPoints, max })}</small></h3>
       <div class="cb-skills">${skills.map(([k, l]) => `<div class="form-group"><label>${esc(l)}</label><input type="number" min="0" max="${max}" data-on="skill" data-skill="${esc(k)}" value="${esc(c.skills[k] ?? "")}" ${num(c.skills[k]) > max ? 'class="bad"' : ""}></div>`).join("")}</div>`;
   }
 
@@ -969,7 +1098,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     const folders = (game.folders ?? []).filter((f) => f.type === "Actor");
     const owners = [...(game.users ?? [])].filter((u) => !u.isGM);
     return `<div class="aam2-review">${this.banner()}<h3>${esc(c.name || t("(no name)"))}</h3>
-      <p>${esc(sizeLabel(c.size))} ${esc(typeLabel(c.type))}${c.subtypes ? ` (${esc(c.subtypes)})` : ""} · ${H("{n} HD", { n: s.hd })} (d${esc(c.hd.die)}) · ${H("CR {cr}", { cr: c.cr })}</p>
+      <p>${sizeType(c)} · ${H("{n} HD", { n: s.hd })} (d${esc(c.hd.die)}) · ${H("CR {cr}", { cr: c.cr })}</p>
       <h4>${H("The numbers")}</h4>
       <table class="aam2-t" style="max-width:520px"><tr><th></th><th class="n">${H("Builder")}</th><th class="n">${this.mode === "edit" ? H("On the sheet (as saved)") : ""}</th></tr>
         ${row(/*t*/"Hit points", s.hp, pv?.hp)}${row(/*t*/"Armor Class", `${s.ac} (${t("touch")} ${s.touch}, ${t("flat-footed")} ${s.flat})`, pv ? `${pv.ac} (${pv.touch}, ${pv.flat})` : null)}
@@ -1005,16 +1134,17 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
     const fmtCr = (v) => (v === 0.5 ? "1/2" : v === 0.25 ? "1/4" : v === 0.125 ? "1/8" : v === 1 / 3 ? "1/3" : v === 1 / 6 ? "1/6" : v === 1 / 10 ? "1/10" : String(v));
     return `<h4>${H("Similar SRD creatures")}</h4>
       <p class="hint">${H("The SRD sets a new creature's CR by comparing it with two or three similar ones. These are the closest in Hit Dice, hit points, AC, type and size (this creature: {hd} HD, {hp} hp, AC {ac}).", { hd: s.hd, hp: s.hp, ac: s.ac })}</p>
-      <table class="aam2-t" style="max-width:640px"><tr><th>${H("Creature")}</th><th class="n">${H("CR")}</th><th>${H("Type")}</th><th class="n">${H("HD")}</th><th class="n">${H("HP")}</th><th class="n">${H("AC")}</th></tr>
-        ${sim.list.map((x) => `<tr><td><a data-act="openSimilar" data-id="${esc(x.id)}" title="${H("Open its sheet")}">${esc(x.n)}</a></td><td class="n"><b>${esc(fmtCr(x.crN))}</b></td><td>${esc(sizeLabel(x.s))} ${esc(typeLabel(x.t))}</td><td class="n">${esc(x.hd)}</td><td class="n">${esc(x.hp)}</td><td class="n">${esc(x.ac)}</td></tr>`).join("")}</table>
+      <table class="aam2-t" style="max-width:640px"><tr><th>${H("Creature")}</th><th class="n">${H("CR")}</th><th>${H("Type")}</th><th>${H("Size")}</th><th class="n">${H("HD")}</th><th class="n">${H("HP")}</th><th class="n">${H("AC")}</th></tr>
+        ${sim.list.map((x) => `<tr><td><a data-act="openSimilar" data-id="${esc(x.id)}" title="${H("Open its sheet")}">${esc(x.n)}</a></td><td class="n"><b>${esc(fmtCr(x.crN))}</b></td><td>${esc(typeLabel(x.t))}</td><td>${esc(sizeLabel(x.s))}</td><td class="n">${esc(x.hd)}</td><td class="n">${esc(x.hp)}</td><td class="n">${esc(x.ac)}</td></tr>`).join("")}</table>
       ${sim.cr !== null ? `<p>${sim.low === sim.high ? H("The closest three are CR {cr}.", { cr: fmtCr(sim.cr) }) : H("The closest three are CR {low} to {high}: about CR {cr}.", { low: fmtCr(sim.low), high: fmtCr(sim.high), cr: fmtCr(sim.cr) })}
         ${num(sim.cr) !== num(c.cr) ? `<button type="button" data-act="useSimilarCr" data-cr="${sim.cr}">${H("Use CR {cr}", { cr: fmtCr(sim.cr) })}</button>` : ""}</p>` : ""}
-      <p class="hint">${H("A guide only: special attacks, defenses and spell-like abilities count for a lot and aren't weighed here.")}</p>`;
+      <p class="hint">${H("A guide only: special attacks, defenses and spell-like abilities count for a lot and aren't weighed here.")}</p>
+      <div class="form-group" style="max-width:340px"><label>${H("This creature's CR")}</label><input type="number" step="any" min="0" data-on="crSet" value="${esc(c.cr)}" title="${H("Raise or lower it for its special attacks, defenses and powers (also on the Basics tab).")}"></div>`;
   }
   sideHTML() {
     const c = this.c, s = this.s;
     return `<img class="portrait" src="${esc(c.img || MYSTERY)}"><h3>${esc(c.name || t("(no name)"))}</h3>
-      <div class="sub">${esc(sizeLabel(c.size))} ${esc(typeLabel(c.type))} · ${H("CR {cr}", { cr: c.cr })}</div>
+      <div class="sub">${sizeType({ size: c.size, type: c.type })} · ${H("CR {cr}", { cr: c.cr })}</div>
       <table><tr><td>${H("Hit Dice")}</td><td class="n">${s.hd}d${esc(c.hd.die)}</td></tr><tr><td>${H("Hit points")}</td><td class="n">${s.hp}</td></tr>
         <tr><td>${H("AC")}</td><td class="n">${s.ac}</td></tr><tr><td>${H("BAB / grapple")}</td><td class="n">${sign(s.bab)} / ${sign(s.grapple)}</td></tr>
         <tr><td>${H("Fort / Ref / Will")}</td><td class="n">${sign(s.saves.fort)} / ${sign(s.saves.ref)} / ${sign(s.saves.will)}</td></tr>
@@ -1033,15 +1163,42 @@ const SRD_FIELD = { environment: /*t*/"Environment", organization: /*t*/"Organiz
 /** The x that empties a search box. */
 const clearBtn = (q) => `<a data-act="clearQ" data-q="${esc(q)}" title="${H("Clear")}" style="flex:0 0 auto;padding:0 4px"><i class="fas fa-xmark"></i></a>`;
 /** D35E's damage types for the editor. */
-const DAMAGE_TYPES = [["damage-bludg", /*t*/"Bludgeoning"], ["damage-piercing", /*t*/"Piercing"], ["damage-slashing", /*t*/"Slashing"], ["damage-piercing-or-bludgeoning", /*t*/"Piercing or bludgeoning"], ["damage-piercing-or-slashing", /*t*/"Piercing or slashing"],
-  ["energy-acid", /*t*/"Acid"], ["energy-cold", /*t*/"Cold"], ["energy-electric", /*t*/"Electricity"], ["energy-fire", /*t*/"Fire"], ["energy-sonic", /*t*/"Sonic"], ["energy-force", /*t*/"Force"], ["", /*t*/"Untyped"]];
+/**
+ * Damage types: D35E's own Damage Types compendium (D35E.damage-types: its ids, and its names as the world shows them,
+ * translated by Babele), read once; until then, or without it, this list of the same ids.
+ */
+const DAMAGE_TYPES_SRD = [["damage-bludg", /*t*/"Bludgeoning"], ["damage-piercing", /*t*/"Piercing"], ["damage-slashing", /*t*/"Slashing"],
+  ["damage-piercing-bludgeoning", /*t*/"Piercing or bludgeoning"], ["damage-piercing-or-slashing", /*t*/"Piercing or slashing"],
+  ["damage-slashing-or-bludgeoning", /*t*/"Slashing or bludgeoning"], ["damage-piercing-or-bludgeoning", /*t*/"Piercing, bludgeoning and slashing"],
+  ["energy-acid", /*t*/"Acid"], ["energy-cold", /*t*/"Cold"], ["energy-electric", /*t*/"Electricity"], ["energy-fire", /*t*/"Fire"], ["energy-sonic", /*t*/"Sonic"],
+  ["energy-force", /*t*/"Force"], ["energy-negative", /*t*/"Negative energy"], ["energy-positive", /*t*/"Positive energy"], ["energy-divine", /*t*/"Divine"],
+  ["damage-untyped-energy", /*t*/"Untyped energy"], ["damage-nonlethal", /*t*/"Nonlethal"], ["damage-precision", /*t*/"Precision"],
+  ["damage-healing", /*t*/"Healing"], ["damage-repair", /*t*/"Repair"], ["", /*t*/"Untyped"]];
+let DAMAGE_TYPES = DAMAGE_TYPES_SRD.map(([v, l]) => [v, l, false]);
+let damageTypesRead = null;
+/** Read D35E's Damage Types compendium (once); resolves true when the list changed. */
+function loadDamageTypes() {
+  return (damageTypesRead ??= (async () => {
+    try {
+      const pack = game.packs.get("D35E.damage-types");
+      const idx = pack ? await pack.getIndex({ fields: ["system.uniqueId"] }) : [];
+      const rows = [...idx].map((e) => [e.system?.uniqueId, e.name, true]).filter(([v]) => v);
+      if (!rows.length) return false;
+      rows.sort((a, b) => a[1].localeCompare(b[1], game.i18n.lang));
+      const untyped = rows.some(([v]) => v === "damage-untyped") ? [] : [["", t("Untyped"), true]];
+      DAMAGE_TYPES = [...rows, ...untyped];
+      return true;
+    } catch (e) { console.warn("A&M | D35E damage types", e); return false; }
+  })());
+}
+const dmgLabel = ([, l, own]) => (own ? l : t(l));
 /** A feat's name with its choice ("Weapon Focus (Slam)"). */
 const featLabel = (f) => (f.choice?.label ? `${String(f.name).replace(/\s*\([^)]*\)\s*$/, "")} (${f.choice.label})` : f.name);
 /** A natural attack's extra damage for the attack column (" plus 2d4 acid"). */
 function extraDamage(e, win) {
   const s = e.data?.system ?? (win.actor ?? win.source)?.items?.get(e.id)?.system ?? {};
   const extra = (s.damage?.parts ?? []).slice(1).filter((p) => p?.[0]);
-  return extra.map((p) => ` ${t("plus")} ${p[0]}${p[2] ? ` ${t((DAMAGE_TYPES.find(([v]) => v === p[2]) ?? [, p[2]])[1]).toLowerCase()}` : ""}`).join("");
+  return extra.map((p) => ` ${t("plus")} ${p[0]}${p[2] ? ` ${(() => { const d = DAMAGE_TYPES.find(([v]) => v === p[2]); return d ? dmgLabel(d) : p[2]; })().toLowerCase()}` : ""}`).join("");
 }
 /** Which list a special attack or ability shows in: where it was added, else by its kind. */
 /**
@@ -1073,6 +1230,8 @@ async function spellIndex() {
   const out = [];
   for (const p of game.packs) {
     if (p.documentName !== "Item" || p.visible === false) continue;
+    // intelligent items' powers are spell items too, but not a creature's spells (D35E's and copies of its compendium)
+    if (/intelligent/i.test(p.metadata?.name ?? "")) continue;
     let idx; try { idx = await p.getIndex({ fields: ["type", "system.level", "img"] }); } catch (e) { continue; }
     for (const e of idx) if (e.type === "spell") out.push({ uuid: e.uuid ?? `Compendium.${p.collection}.Item.${e._id}`, name: e.name, img: e.img, level: e.system?.level ?? null, pack: p.title });
   }

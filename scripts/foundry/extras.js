@@ -10,7 +10,7 @@ import { MOD, setSource } from "./catalog.js";
 import { gestaltCasters } from "./gestalt.js";
 
 const A = () => globalThis.AxecleftTools;
-const t = (s, d) => A()?.t?.(s, d) ?? s;
+const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? s;
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
 
 async function json(file) {
@@ -243,11 +243,12 @@ async function applySpecs(actor, plan, cat, d, { edit = false } = {}) {
   for (const w of want) {
     const it = have.find((x) => keyOf(x) === wantKey(w));
     if (it) { if (w.forbidden != null && String(it.system?.spellSpecializationForbiddenNames ?? "") !== w.forbidden) update.push({ _id: it.id, "system.spellSpecializationForbiddenNames": w.forbidden }); continue; }
-    const doc = w.entry.arcane ? null : await fromUuid(w.entry.uuid).catch(() => null);
-    if (!doc && !w.entry.arcane) continue;
-    const data = doc ? doc.toObject() : await arcaneDomainItem(w.entry, cat);
+    const made = w.entry.arcane || w.entry.custom; // made from data rows, not an item (UA arcane domains, the GM's Domains page)
+    const doc = made ? null : await fromUuid(w.entry.uuid).catch(() => null);
+    if (!doc && !made) continue;
+    const data = doc ? doc.toObject() : w.entry.custom ? await customDomainItem(w.entry, cat) : await arcaneDomainItem(w.entry, cat);
     delete data._id;
-    if (doc.pack) setSource(data, doc.uuid);
+    if (doc?.pack) setSource(data, doc.uuid);
     if (w.forbidden != null) foundry.utils.setProperty(data, "system.spellSpecializationForbiddenNames", w.forbidden);
     if (w.spontaneous && w.entry.arcane) foundry.utils.setProperty(data, "system.description.value", `<p><strong>${t("Spontaneous domain wizard")}:</strong> ${t("one more spell a day of each spell level the wizard casts, for its domain spells only (instead of the domain slot). D35E doesn't check it: keep that extra spell for the domain spells.")}</p>${data.system?.description?.value ?? ""}`);
     else if (w.spontaneous) foundry.utils.setProperty(data, "system.description.value", `<p><strong>${t("Spontaneous specialist")}:</strong> ${t("one more spell a day of each spell level the wizard casts, for spells of this school only (instead of the school slot). D35E doesn't check the school: keep that extra spell for this school's spells.")}</p>${data.system?.description?.value ?? ""}`);
@@ -263,20 +264,53 @@ async function applySpecs(actor, plan, cat, d, { edit = false } = {}) {
  * (by D35E's spells), so D35E lets them go in the special slot. flags.axeclefts-adventurers-minions.arcaneDomain: its key.
  */
 export async function arcaneDomainItem(entry, cat) {
-  let idx = cat.extrasData?.spellIndex ?? [];
-  if (!idx.length) { try { const p = game.packs.get("D35E.spells"); idx = [...(await p.getIndex())].map((x) => ({ name: x.name, uuid: `Compendium.D35E.spells.Item.${x._id}`, img: x.img })); } catch (e) { idx = []; } }
-  const spells = {};
-  for (const x of entry.spells ?? []) {
-    const e = idx.find((s) => norm(s.name) === norm(x.name));
-    const m = String(e?.uuid ?? "").match(/^Compendium\.(.+)\.Item\.([^.]+)$/);
-    let k = `level${x.level}`; for (let i = 2; spells[k]; i++) k = `level${x.level}_${i}`;
-    spells[k] = { id: m?.[2] ?? "", pack: m?.[1] ?? "", img: e?.img ?? "", level: x.level, name: e?.name ?? x.name };
-  }
+  const spells = await domainSpellMap(entry, cat);
   const rows = (entry.spells ?? []).map((x) => `<li>${x.level}: ${x.name}${x.note ? ` (${t(x.note)})` : ""}</li>`).join("");
   const desc = `<p><strong>${t("Domain wizard")}</strong> (${t("Unearthed Arcana, in the SRD's variant rules")}): ${t("no prohibited schools; the domain spells go in the spellbook as soon as the wizard can cast them, are cast at +1 caster level, and one more spell of each spell level is prepared from the domain (its special slot). Domain spells not on the wizard list count as wizard spells.")}</p><ul>${rows}</ul>`;
   return { name: entry.name, type: "feat", img: "systems/D35E/icons/spells/domain/magic.png",
     system: { featType: "spellSpecialization", spellSpecializationName: entry.key, spellSpecializationForbiddenNames: "", spellSpecialization: { isDomain: true, spells }, description: { value: desc }, source: "Unearthed Arcana" },
     flags: { [MOD]: { arcaneDomain: entry.en } } };
+}
+
+/** A domain's spells as D35E's spellSpecialization.spells (level1, level2…), found by name in the spells A&M knows. */
+async function domainSpellMap(entry, cat) {
+  let idx = cat.extrasData?.spellIndex ?? [];
+  if (!idx.length) idx = (spellsSeen ??= await knownSpells());
+  const spells = {};
+  for (const x of entry.spells ?? []) {
+    const e = idx.find((s) => norm(s.name) === norm(x.name) || norm(s.en) === norm(x.name));
+    const m = String(e?.uuid ?? "").match(/^Compendium\.(.+)\.Item\.([^.]+)$/);
+    let k = `level${x.level}`; for (let i = 2; spells[k]; i++) k = `level${x.level}_${i}`;
+    spells[k] = { id: m?.[2] ?? "", pack: m?.[1] ?? "", img: e?.img ?? "", level: x.level, name: e?.name ?? x.name };
+  }
+  return spells;
+}
+let spellsSeen = null;
+/** The spells of every Item compendium (name, English name, uuid, img), when the catalog has none yet. */
+async function knownSpells() {
+  const out = [];
+  for (const p of game.packs ?? []) {
+    if (p.documentName !== "Item") continue;
+    let index; try { index = await p.getIndex({ fields: ["type", "flags.babele.originalName"] }); } catch (e) { continue; }
+    for (const x of index) if (x.type === "spell") out.push({ name: x.name, en: x.flags?.babele?.originalName ?? x.originalName ?? x.name, uuid: `Compendium.${p.collection}.Item.${x._id}`, img: x.img });
+  }
+  // D35E's own first, so a name in several compendiums takes D35E's spell
+  return out.sort((a, b) => Number(!a.uuid.startsWith("Compendium.D35E.")) - Number(!b.uuid.startsWith("Compendium.D35E.")));
+}
+
+/**
+ * A domain of the GM's Domains page (1.14.4.0) as a D35E domain feat: its spells listed (so D35E lets them go in the
+ * domain slot), its granted power in the description. flags.axeclefts-adventurers-minions.customDomain: its name.
+ */
+export async function customDomainItem(entry, cat) {
+  const spells = await domainSpellMap(entry, cat);
+  const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const rows = (entry.spells ?? []).map((x) => `<li>${x.level}: ${esc(x.name)}</li>`).join("");
+  const desc = `${entry.power ? `<p><strong>${t("Granted Power")}:</strong> ${esc(entry.power)}</p>` : ""}${rows ? `<p><strong>${t("Domain Spells")}</strong></p><ul>${rows}</ul>` : ""}`;
+  const img = { good: "good", evil: "evil", law: "law", chaos: "chaos" }[entry.alignment];
+  return { name: `${entry.en} ${t("Domain")}`.replace(/\s+Domain\s+Domain$/i, " Domain"), type: "feat", img: `systems/D35E/icons/spells/domain/${img ?? "magic"}.png`,
+    system: { featType: "spellSpecialization", spellSpecializationName: entry.key, spellSpecializationForbiddenNames: "", spellSpecialization: { isDomain: true, spells }, description: { value: desc }, source: t("custom") },
+    flags: { [MOD]: { customDomain: entry.en } } };
 }
 
 /**

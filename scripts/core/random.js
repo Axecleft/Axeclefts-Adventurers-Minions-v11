@@ -15,6 +15,7 @@ import { standardGear, kitGear, wantsKit } from "./gear.js";
 import { gestaltKey, ensureGestalt, partsOf } from "./gestalt.js";
 import { requirementsOf, missingFor, stateAt } from "./prestige.js";
 import { classSkillsFor } from "./variants.js";
+import { findDeity, pickDeity, deityHasDomain } from "./deities.js";
 
 const pick = (list, rng) => list[Math.floor(rng() * list.length)];
 const weighted = (pairs, rng) => {
@@ -62,7 +63,7 @@ export function variantsOf(cls, data) {
 /**
  * The profiles with a GM's own (world setting): { Class: { label?, own?, variants: { name: profile | null } } }. A GM's
  * build replaces the shipped one of the same name; null hides a shipped build; label renames the class's own build and
- * own changes its fields.
+ * own changes its fields. off: { name: true } switches a build off (shipped or the GM's own) without losing it (1.14.5).
  */
 export function mergeProfiles(profiles, custom) {
   const out = { ...(profiles ?? {}), classes: { ...(profiles?.classes ?? {}) } };
@@ -72,6 +73,7 @@ export function mergeProfiles(profiles, custom) {
     const base = out.classes[key] ?? {};
     const variants = { ...(base.variants ?? {}) };
     for (const [name, v] of Object.entries(c.variants ?? {})) { if (v === null) delete variants[name]; else variants[name] = v; }
+    for (const [name, on] of Object.entries(c.off ?? {})) if (on) delete variants[name];
     out.classes[key] = { ...base, ...(c.own ?? {}), ...(c.label ? { label: c.label } : {}), variants };
   }
   return out;
@@ -334,7 +336,12 @@ export function rollSpecs(plan, cat, d, profiles, rng, { force = false } = {}) {
     if (!kind || (plan.specs[cls.uuid] && !force)) continue;
     const prof = profiles?.classes?.[baseName(cls.en)] ?? {};
     if (kind === "domains") {
-      const all = (cat.list?.domains ?? []).filter((x) => domainAllowed(x, plan.alignment));
+      // A cleric serves a deity (1.14.4.0): one that fits its alignment and, when it can, its favourite domains
+      if (!String(plan.deity ?? "").trim() && cat.deities?.length) plan.deity = pickDeity(cat.deities, plan.alignment, prof.domains, rng)?.name ?? "";
+      const deity = findDeity(cat.deities, plan.deity);
+      const all0 = (cat.list?.domains ?? []).filter((x) => domainAllowed(x, plan.alignment));
+      const mine = deity ? all0.filter((x) => deityHasDomain(deity, x)) : [];
+      const all = mine.length >= 2 ? mine : all0;
       const name = (x) => x.en.replace(/\s*domain$/i, "").trim().toLowerCase();
       const fav = (prof.domains ?? []).map((n) => all.find((x) => name(x) === String(n).toLowerCase())).filter(Boolean);
       const out = [];
@@ -361,7 +368,7 @@ export function rollSpecs(plan, cat, d, profiles, rng, { force = false } = {}) {
 export function rollSpells(plan, cat, data, rng) {
   if (!data?.extras?.spellIndex) return;
   rollSpecs(plan, cat, derive(plan, cat), data.profiles, rng);
-  plan.spells = allSpells(plan, cat, derive(plan, cat), data.extras.spellIndex, data.profiles, rng, { nonSrd: Number(data.settings?.nonSrdSpells ?? 1) || 0 });
+  plan.spells = allSpells(plan, cat, derive(plan, cat), data.extras.spellIndex, data.profiles, rng, { nonSrd: Number(data.settings?.nonSrdSpells ?? 1) || 0, rareShare: data.settings?.rareShare ?? null });
 }
 /**
  * Edit: the spells new levels bring, added to what each caster class has (its spells stay): as many spells of each
@@ -371,7 +378,7 @@ export function mergeSpells(plan, cat, data, rng) {
   if (!data?.extras?.spellIndex) return;
   const d = derive(plan, cat);
   rollSpecs(plan, cat, d, data.profiles, rng);
-  const fresh = allSpells(plan, cat, d, data.extras.spellIndex, data.profiles, rng, { nonSrd: Number(data.settings?.nonSrdSpells ?? 1) || 0 });
+  const fresh = allSpells(plan, cat, d, data.extras.spellIndex, data.profiles, rng, { nonSrd: Number(data.settings?.nonSrdSpells ?? 1) || 0, rareShare: data.settings?.rareShare ?? null });
   plan.spells ??= {};
   for (const [cls, list] of Object.entries(fresh)) {
     const have = (plan.spells[cls] ??= []);
