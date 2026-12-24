@@ -104,14 +104,36 @@ export function readActor(actor, cat, data = {}) {
   }
   // Class feature variants A&M put on the class items (whirling frenzy…)
   for (const [u, id] of classes) { const fo = flagsOf(actor.items.get(id))?.features; if (Array.isArray(fo) && fo.length) (plan.featureOptions ??= {})[u] = [...fo]; }
-  const counts = new Map([...classes].map(([u, id]) => [u, Number(actor.items.get(id)?.system?.levels) || 0]));
-  const total = [...counts.values()].reduce((n, x) => n + x, 0);
+  let counts = new Map([...classes].map(([u, id]) => [u, Number(actor.items.get(id)?.system?.levels) || 0]));
+  let total = [...counts.values()].reduce((n, x) => n + x, 0);
 
   // Levels: A&M's own plan when it still matches, else D35E's level records, else the class items
   const flag = planFromFlags(flagsOf(actor)?.plan);
   const flagMatches = flag?.levels?.length === total && [...counts].every(([u, n]) => flag.levels.filter((l) => l.cls === u).length === n);
   const records = Array.isArray(det.levelUpData) ? det.levelUpData : [];
-  const recordsMatch = det.levelUpProgression && records.length === total && records.every((r) => itemCls.has(r.classId));
+  const progression = !!det.levelUpProgression && records.length > 0;
+  // 1.14.4.1: classes outside the level progression. D35E keeps racial Hit Dice out of its level records (they keep their
+  // own levels), and a template or minion class added to a character isn't one of its levels either. When the actor's own
+  // records leave such a class out, it stays out of the plan and on the actor as it is (it used to be counted, which
+  // broke the match with the records, so the levels were regrouped by class and the class written into the records).
+  if (!flagMatches && progression) {
+    const recorded = new Set(records.map((r) => r.classId).filter(Boolean));
+    const kindOfItem = (id) => String(actor.items.get(id)?.system?.classType ?? "").toLowerCase() || cat.classes.get(itemCls.get(id))?.kind || "base";
+    const outside = [];
+    for (const [u, id] of [...classes]) {
+      if (recorded.has(id) || !["racial", "template", "minion"].includes(kindOfItem(id))) continue;
+      const it = actor.items.get(id);
+      outside.push(it?.name ?? "?"); kept.push({ id, name: it?.name ?? "?", type: "class", why: "outside" });
+      classes.delete(u); itemCls.delete(id);
+    }
+    if (outside.length) {
+      note("outsideProgression", { list: outside });
+      counts = new Map([...classes].map(([u, id]) => [u, Number(actor.items.get(id)?.system?.levels) || 0]));
+      total = [...counts.values()].reduce((n, x) => n + x, 0);
+    }
+  }
+  // D35E's records are the order of the levels whenever every level in them is of a class A&M knows
+  const recordsMatch = progression && records.every((r) => itemCls.has(r.classId));
   let from;
   if (flagMatches) {
     from = "plan";
@@ -151,7 +173,16 @@ export function readActor(actor, cat, data = {}) {
         plan.levels.push(lv);
       }
     }
-    if (total) note("levelsFromClasses");
+    // 1.14.4.1: with level records that don't fully match, the levels still follow them as far as they go (not grouped by class)
+    if (progression) {
+      const queue = new Map();
+      for (const lv of plan.levels) { if (!queue.has(lv.cls)) queue.set(lv.cls, []); queue.get(lv.cls).push(lv); }
+      const seq = [];
+      for (const r of [...records].sort((a, b) => (a.level ?? 0) - (b.level ?? 0))) { const q = queue.get(itemCls.get(r.classId)); if (q?.length) seq.push(q.shift()); }
+      for (const q of queue.values()) seq.push(...q);
+      plan.levels = seq;
+    }
+    if (total) note(progression ? "recordsMismatch" : "levelsFromClasses");
   }
   if (!from || !plan.levels.length) note("noLevels");
   plan.gestalt = !!flag?.gestalt || plan.levels.some((l) => isGestalt(l.cls));
@@ -258,8 +289,14 @@ export function readActor(actor, cat, data = {}) {
   try { const dv = readDivine(actor); if (dv) plan.divine = dv; } catch (err) { console.warn(`${MOD} | divine rank`, err); }
   // Gear: what the actor carries stays; an edit only adds
   plan.gear = { items: [], loot: false };
+  // 1.14.4.1: levels A&M would lose. With D35E's level-up progression on (A&M always turns it on), every class that isn't
+  // racial Hit Dice gets its levels from the level records alone; a class with levels that isn't in the plan would drop to 0.
+  // (classes A&M doesn't know; racial Hit Dice keep their own levels, and templates and minion classes stay as D35E has them)
+  const atRisk = kept.filter((k) => k.type === "class" && k.why === "unknown").map((k) => actor.items.get(k.id))
+    .filter((i) => i && !["racial", "template", "minion"].includes(String(i.system?.classType ?? "").toLowerCase()) && (Number(i.system?.levels) || 0) > 0).map((i) => i.name);
+  if (atRisk.length) note("levelsAtRisk", { list: atRisk });
   if (kept.length) note("kept", { list: kept.map((k) => k.name) });
-  plan._edit = { actorId: actor.id, actorUuid: actor.uuid, classes: Object.fromEntries(classes), race: raceItem?.id ?? null, kept, from, level: plan.levels.length };
+  plan._edit = { atRisk, actorId: actor.id, actorUuid: actor.uuid, classes: Object.fromEntries(classes), race: raceItem?.id ?? null, kept, from, level: plan.levels.length };
   return { plan, notes };
 }
 

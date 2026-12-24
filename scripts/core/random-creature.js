@@ -52,6 +52,11 @@ export const TERRAIN_LABEL = { forest: /*t*/"forests", hill: /*t*/"hills", mount
 const SECONDARY = /^(wing|tail|tail slap|hoof|hooves|tentacle|tail sweep|pincer)$/i;
 /** Species (the name before a comma: "Green Dragon, Adult" → "Green Dragon"), so twelve ages of a dragon count once. */
 const species = (n) => String(n).replace(/,.*$/, "");
+/**
+ * Where a part of a pattern is fetched from: the SRD bestiary ({ r: [actor, item], an, in }), or for a GM's own creature
+ * that replaces an SRD one (a pattern with a uuid, 1.14.8) the item on that actor.
+ */
+const refOf = (p, itemId, name) => (p.uuid ? { uuid: `${p.uuid}.Item.${itemId}`, an: p.n, in: name } : { r: [p.id, itemId], an: p.n, in: name });
 
 
 /**
@@ -108,11 +113,11 @@ export function rollCreature(patterns, similar, opts = {}, typeInfo = () => null
   const kin = patterns.filter((p) => p.t === type && p.n !== base.n);
   const attackPool = kin.flatMap((p) => p.nat.map((a) => ({ a, p })));
   const toDice = (f, size) => sizeRollDice(f) ?? mediumDice(f, size) ?? "";
-  let attacks = base.nat.map((a) => ({ ref: { r: [base.id, a[4]], an: base.n, in: a[0] }, name: a[0], count: num(a[1], 1), dice: toDice(a[3], base.s) }));
+  let attacks = base.nat.map((a) => ({ ref: refOf(base, a[4], a[0]), name: a[0], count: num(a[1], 1), dice: toDice(a[3], base.s) }));
   if (attackPool.length && r.chance(0.5)) {
     const pick = r.pick(attackPool);
     if (!attacks.some((x) => x.name === pick.a[0])) {
-      const one = { ref: { r: [pick.p.id, pick.a[4]], an: pick.p.n, in: pick.a[0] }, name: pick.a[0], count: num(pick.a[1], 1), dice: toDice(pick.a[3], pick.p.s) };
+      const one = { ref: refOf(pick.p, pick.a[4], pick.a[0]), name: pick.a[0], count: num(pick.a[1], 1), dice: toDice(pick.a[3], pick.p.s) };
       if (attacks.length > 1 && r.chance(0.6)) attacks[r.int(0, attacks.length - 1)] = one; else attacks.push(one);
     }
   }
@@ -130,7 +135,7 @@ export function rollCreature(patterns, similar, opts = {}, typeInfo = () => null
   const add = (p, part) => {
     if (clash(part[1])) return;
     if (!element && FIRE.test(part[1])) element = "fire"; else if (!element && COLD.test(part[1])) element = "cold";
-    if (parts.length < most && !parts.some((x) => x.name.toLowerCase() === part[1].toLowerCase())) parts.push({ ref: { r: [p.id, part[0]], an: p.n, in: part[1] }, name: part[1], kind: part[2], from: p.n }); };
+    if (parts.length < most && !parts.some((x) => x.name.toLowerCase() === part[1].toLowerCase())) parts.push({ ref: refOf(p, part[0], part[1]), name: part[1], kind: part[2], from: p.n }); };
   for (const part of r.shuffle(base.parts ?? [])) if (r.chance(0.65)) add(base, part);
   const donorPool = kin.filter((p) => p.parts?.length && Math.abs(crNum(p.cr) - target) <= Math.max(3, target / 2));
   const donors = [];
@@ -143,7 +148,8 @@ export function rollCreature(patterns, similar, opts = {}, typeInfo = () => null
   }
 
   // 5. Feats: the base's (as many as the HD give, below)
-  const feats = (base.feats ?? []).map(([id, name]) => ({ uuid: `Compendium.D35E.bestiary.Actor.${base.id}.Item.${id}`, name }));
+  const feats = (base.feats ?? []).map(([id, name]) => ({ uuid: base.uuid ? `${base.uuid}.Item.${id}` : `Compendium.D35E.bestiary.Actor.${base.id}.Item.${id}`, name }));
+  if (base.ownLabel) notes.push(t("Built on your own {name} ({from}).", { name: base.n, from: base.ownLabel }));
 
   // 6. Hit Dice to the CR: up or down until the similar SRD creatures put it there (the size stays)
   c.components = attacks.map((x) => ({ kind: "natural", name: x.name, dice: x.dice, count: x.count, primary: x.primary, on: true }));

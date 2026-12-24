@@ -173,6 +173,9 @@ export function noteText(n, cat) {
   switch (n.code) {
     case "unknownRace": return t("A&M doesn't know the race {name} (it isn't in your compendiums): it stays on the actor, and nothing from it is counted.", d);
     case "unknownClass": return t("A&M doesn't know the class {name}: it stays on the actor as it is, and its levels aren't in the plan.", d);
+    case "outsideProgression": return t("Not in the level progression, so left on the actor as they are: {list} (racial Hit Dice, templates and minion classes that D35E's level records don't include).", { list: d.list.join(", ") });
+    case "recordsMismatch": return t("D35E's level records don't match this actor's class levels (a level without a class, or a class item changed by hand), so the order of its levels is A&M's best guess. Check Classes and levels before applying.");
+    case "levelsAtRisk": return t("Can't apply: {list} would lose their levels. D35E's level-up progression gives a class only the levels in its records, and A&M doesn't know this class. Add it to a compendium A&M reads, or remove it from the actor, then edit again.", { list: d.list.join(", ") });
     case "levelsFromClasses": return t("This actor doesn't use D35E's level-up progression, so the order of its levels, the hit points of each level and where its skill ranks were bought are A&M's best guess. Check Classes and levels and Skills.");
     case "noLevels": return t("No class levels found: add levels on Classes and levels.");
     case "abilitiesChanged": return t("The ability scores were changed on the sheet since A&M made the actor: the sheet's scores are used.");

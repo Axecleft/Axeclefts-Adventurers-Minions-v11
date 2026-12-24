@@ -11,6 +11,7 @@ import { makeActor } from "./relay.js";
 import { DR_TYPES, newCreature, TYPE_RULES, CREATURE_TYPES, ABILITIES, SPEEDS, SENSES, ENERGY_LABEL, mediumDice, sizeRollFormula, sizeRollDice, avgHp, templateEffects, lycanCr, lycanMod, lycanFx, lycanSizeOk, largerSize, HYBRID_DICE } from "../core/creature.js";
 import { notesHTML, mergeNotes, describedNames, statsText, plain, outside } from "../core/creature-notes.js";
 import { detailRow } from "./creature-details.js";
+import { ownCreatures, preferOwn } from "./encounter.js";
 
 const A = () => globalThis.AxecleftTools;
 const t = (s, d) => A()?.t?.(s, d, import.meta.url) ?? s;
@@ -49,6 +50,50 @@ let patterns = null;
 export async function loadPatterns() {
   if (!patterns) { try { patterns = (await foundry.utils.fetchJsonWithTimeout(`modules/${MOD}/data/creature-patterns.json`))?.creatures ?? []; } catch (e) { console.warn(`${MOD} | creature patterns`, e); patterns = []; } }
   return patterns;
+}
+
+/* Fixed creatures (1.14.8): with "Prefer your own creatures" on, an SRD creature that the GM has a creature of the same name
+ * for (this world's NPCs, or an Actor compendium such as Shared Data's) is rolled from that one: its scores, natural armor,
+ * speeds, senses, natural attacks, special attacks and qualities and feats are read from its sheet. */
+const ownPatternCache = new Map(); // uuid -> { stamp, pattern }
+function patternFrom(actor, srd, cat, label) {
+  const c = readCreature(actor, cat);
+  const item = (id) => actor.items.get(id);
+  const nat = c.components.filter((e) => e.kind === "natural" && e.on !== false)
+    .map((e) => [e.name, num(e.count, 1), e.primary !== false, String(item(e.id)?.system?.damage?.parts?.[0]?.[0] ?? e.dice ?? ""), e.id]);
+  const parts = c.components.filter((e) => e.kind === "special" || e.kind === "ability").map((e) => [e.id, e.name, e.kind]);
+  return {
+    ...srd, id: actor.id, uuid: actor.uuid, ownLabel: label,
+    t: c.type || srd.t, s: c.size || srd.s, cr: num(c.cr) || srd.cr, hd: num(c.hd?.count) || srd.hd,
+    ab: ["str", "dex", "con", "int", "wis", "cha"].map((a) => num(c.abilities?.[a])),
+    nac: num(c.naturalArmor), sp: { land: num(c.speeds?.land), climb: num(c.speeds?.climb), swim: num(c.speeds?.swim), burrow: num(c.speeds?.burrow), fly: num(c.speeds?.fly) },
+    fm: c.speeds?.flyManeuver || srd.fm, se: { darkvision: num(c.senses?.darkvision), lowLight: !!c.senses?.lowLight, blindsight: num(c.senses?.blindsight), tremorsense: num(c.senses?.tremorsense) },
+    nat: nat.length ? nat : srd.nat, parts, feats: c.feats.map((f) => [f.id, f.name]),
+    env: c.environment || srd.env, sub: c.subtypes || srd.sub, align: c.alignment || srd.align,
+  };
+}
+/** The SRD patterns with the GM's fixed creatures put in their place (the SRD's own when the setting is off). */
+export async function loadRollPatterns(cat) {
+  const srd = await loadPatterns();
+  if (!preferOwn()) return srd;
+  let own;
+  try { own = await ownCreatures(); } catch (e) { console.warn(`${MOD} | own creatures`, e); return srd; }
+  if (!own.size) return srd;
+  const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
+  const out = [];
+  for (const p of srd) {
+    const hit = own.get(norm(p.n));
+    if (!hit) { out.push(p); continue; }
+    try {
+      const actor = await fromUuid(hit.uuid);
+      if (!actor) { out.push(p); continue; }
+      const stamp = `${actor._stats?.modifiedTime ?? ""}|${actor.items?.size ?? 0}`;
+      let got = ownPatternCache.get(hit.uuid);
+      if (!got || got.stamp !== stamp) { got = { stamp, pattern: patternFrom(actor, p, cat, hit.source === "world" ? t("this world") : hit.packLabel ?? "") }; ownPatternCache.set(hit.uuid, got); }
+      out.push(got.pattern);
+    } catch (e) { console.warn(`${MOD} | ${hit.name}`, e); out.push(p); }
+  }
+  return out;
 }
 
 let cache = null;

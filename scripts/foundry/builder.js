@@ -301,6 +301,8 @@ export async function applyEdit(actor, plan, cat, before, { backup = true } = {}
   const ed = plan._edit ?? {};
   const d = derive(plan, cat);
   if (!d.level) throw new Error(t("Give the character at least one level."));
+  // 1.14.4.1: never apply when a class A&M doesn't track would lose its levels (D35E's progression would set them to 0)
+  if (ed.atRisk?.length) throw new Error(t("nothing was changed: {list} would lose their levels, because A&M doesn't know the class and D35E's level-up progression gives a class only the levels in its records. Add the class to a compendium A&M reads (or remove it from the actor) and edit again.", { list: ed.atRisk.join(", ") }));
   let copy = null;
   if (backup) {
     await step(t("Copying the actor first…"));

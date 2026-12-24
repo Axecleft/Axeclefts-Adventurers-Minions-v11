@@ -23,11 +23,100 @@ const sourceOf = (a) => a?._stats?.compendiumSource ?? a?.flags?.core?.sourceId 
 const creatureTypeOf = (a) => a?.items?.find?.((i) => i.type === "class" && i.system?.classType === "racial")?.system?.creatureType ?? "";
 
 let cache = null;
+
+/* Fixed creatures (1.14.8): a creature of the GM's (this world's NPCs, or the Actor compendiums of modules such as Shared Data)
+ * with the same name as an SRD one takes its place in the pool — same chance to be rolled, and it is the one imported. One
+ * with a new name is added beside the SRD's. Setting "Prefer your own creatures" (on by default); the Disabled Entries page
+ * (list "creatures" or "any") leaves a creature out altogether. */
+export const nk = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
+let packCache = null;
+export const preferOwn = () => { try { return game.settings.get(MOD, "preferOwnCreatures") !== false; } catch (e) { return true; } };
+
+/** The NPCs with a CR in the Actor compendiums other than D35E's: [{ name (shown), en, uuid, pack, … source: "compendium" }]. */
+export async function compendiumCreatures() {
+  if (packCache) return packCache;
+  const out = [];
+  const fields = ["type", "img", "system.details.cr", "system.details.environment", "system.details.organization", "system.details.treasure", "system.traits.size"];
+  for (const p of game.packs ?? []) {
+    if (p.documentName !== "Actor" || String(p.collection).startsWith(`${game.system?.id}.`)) continue;
+    let index = [];
+    try { index = A()?.enIndex ? await A().enIndex(p, { fields }) : [...await p.getIndex({ fields })]; } catch (e) { continue; }
+    for (const e of index) {
+      const cr = num(e.system?.details?.cr);
+      if (e.type !== "npc" || !(cr > 0)) continue;
+      const d = e.system?.details ?? {};
+      out.push({ name: e.display ?? e.name, en: e.name, uuid: e.uuid ?? `Compendium.${p.collection}.Actor.${e._id}`, id: e._id, pack: p.collection,
+        packLabel: p.metadata?.label ?? p.title ?? p.collection, cr, type: "", size: e.system?.traits?.size ?? "", img: e.img ?? null,
+        env: typeof d.environment === "string" ? d.environment : "", org: typeof d.organization === "string" ? d.organization : "", tr: d.treasure ?? null, trText: "", source: "compendium" });
+    }
+  }
+  return (packCache = out);
+}
+for (const h of ["createCompendium", "deleteCompendium", "updateCompendium"]) Hooks.on(h, () => { packCache = null; });
+for (const h of ["createActor", "updateActor", "deleteActor"]) Hooks.on(h, (doc) => { if (doc?.pack) packCache = null; });
+
+/**
+ * A world actor's English name (Babele worlds). Read from a plain copy of its name and flags: with Babele installed
+ * but not active, a document's originalName getter throws ("Flag scope babele is not valid").
+ */
+export function worldEn(a) {
+  try { return A()?.enName?.({ name: a.name, flags: a.flags ?? {} }) || a.name; } catch (e) { return a.name; }
+}
+
+/** The names left out on the Disabled Entries page (list "creatures" or "any"). */
+function disabledCreatures() {
+  try { return new Set((A()?.lists?.disabledEntries?.(MOD) ?? []).filter((r) => ["creatures", "any", ""].includes(String(r.list ?? "any").toLowerCase())).map((r) => nk(r.name))); }
+  catch (e) { return new Set(); }
+}
+
+/**
+ * The SRD pool with the GM's creatures put in: one of the same name replaces the SRD creature (keeping the SRD's
+ * environment, organization, treasure and type where its own sheet has none), a new one is added. World NPCs come
+ * before compendium creatures, so a creature fixed in the world wins over the same one in a compendium.
+ */
+function mergeOwn(srd, own, prefer) {
+  const out = srd.map((c) => ({ ...c }));
+  const at = new Map(out.map((c, i) => [nk(c.name), i]));
+  const taken = new Set();
+  for (const x of own) {
+    const k = nk(x.en ?? x.name);
+    if (!prefer) { out.push(x); continue; }
+    if (taken.has(k)) continue; // the same creature in a second place: the first one counts
+    taken.add(k);
+    if (at.has(k)) {
+      const i = at.get(k), s = out[i];
+      out[i] = { ...x, type: x.type || s.type, size: x.size || s.size, env: x.env || s.env, org: x.org || s.org, tr: x.tr ?? s.tr, trText: x.trText || s.trText,
+        img: x.img || s.img, replaces: s.uuid };
+    } else out.push(x);
+  }
+  return out;
+}
+
+/**
+ * The GM's own creatures by English name, world NPCs first: Map(nk(name) -> { uuid, name, source }) — what replaces an SRD
+ * creature of the same name (encounters, and the random creature generator's bases and donors).
+ */
+export async function ownCreatures() {
+  const fromPacks = await compendiumCreatures();
+  const known = new Set(fromPacks.map((c) => c.uuid));
+  const out = new Map();
+  for (const a of game.actors?.contents ?? []) {
+    if (a.type !== "npc" || a.hasPlayerOwner || !(num(a.system?.details?.cr) > 0)) continue;
+    const src = sourceOf(a);
+    if (src && (known.has(src) || String(src).startsWith(`Compendium.${game.system?.id}.`))) continue; // an import: that creature already
+    const k = nk(worldEn(a));
+    if (!out.has(k)) out.set(k, { uuid: a.uuid, name: a.name, source: "world" });
+  }
+  for (const c of fromPacks) { const k = nk(c.en); if (!out.has(k)) out.set(k, { uuid: c.uuid, name: c.name, source: "compendium", packLabel: c.packLabel }); }
+  return out;
+}
+
 /**
  * The creatures to choose from: [{ name, uuid, cr, env, org, tr, trText, type, size, img, source }].
  * world: also the world's NPCs that have a CR (an environment line lets them be found by climate and terrain).
+ * packs: also the NPCs of the Actor compendiums of modules and the world (Shared Data…).
  */
-export async function loadEncounterPool({ world = true } = {}) {
+export async function loadEncounterPool({ world = true, packs = true } = {}) {
   if (!cache) {
     const [sim, srd] = await Promise.all([fetchJson("creature-similar.json"), fetchJson("creature-srd.json")]);
     const pack = game.packs.get(BESTIARY);
@@ -39,12 +128,16 @@ export async function loadEncounterPool({ world = true } = {}) {
       env: info[s.n]?.env ?? "", org: info[s.n]?.org ?? "", tr: info[s.n]?.tr ?? null, trText: info[s.n]?.trText ?? "", source: "srd",
     }));
   }
-  if (!world) return cache;
-  const fromBestiary = new Set(cache.map((c) => c.uuid));
-  const own = (game.actors?.contents ?? [...(game.actors ?? [])]).filter((a) => a.type === "npc" && num(a.system?.details?.cr) > 0 && !a.hasPlayerOwner && !fromBestiary.has(sourceOf(a)))
-    .map((a) => ({ name: a.name, uuid: a.uuid, id: a.id, cr: num(a.system.details.cr), type: creatureTypeOf(a), size: a.system?.traits?.size ?? "med", img: a.img,
+  const off = disabledCreatures();
+  const keep = (list) => (off.size ? list.filter((c) => !off.has(nk(c.name)) && !off.has(nk(c.en))) : list);
+  if (!world && !packs) return keep(cache);
+  const fromPacks = packs ? await compendiumCreatures() : [];
+  // a world actor imported from the bestiary or from one of these compendiums is that creature already
+  const known = new Set([...cache.map((c) => c.uuid), ...fromPacks.map((c) => c.uuid)]);
+  const own = !world ? [] : (game.actors?.contents ?? [...(game.actors ?? [])]).filter((a) => a.type === "npc" && num(a.system?.details?.cr) > 0 && !a.hasPlayerOwner && !known.has(sourceOf(a)))
+    .map((a) => ({ name: a.name, en: worldEn(a), uuid: a.uuid, id: a.id, cr: num(a.system.details.cr), type: creatureTypeOf(a), size: a.system?.traits?.size ?? "", img: a.img,
       env: a.system?.details?.environment ?? "", org: typeof a.system?.details?.organization === "string" ? a.system.details.organization : "", tr: a.system?.details?.treasure ?? null, trText: "", source: "world" }));
-  return [...cache, ...own];
+  return keep(mergeOwn(cache, [...own, ...fromPacks], preferOwn()));
 }
 
 /**
@@ -82,8 +175,10 @@ export async function importActors(enc) {
       actor = game.actors.find((a) => sourceOf(a) === g.uuid) ?? null;
       if (!actor) {
         folder ??= await encounterFolder();
-        const [, , pack, , id] = String(g.uuid).split(".");
-        actor = await game.actors.importFromCompendium(game.packs.get(`D35E.${pack}`) ?? game.packs.get(BESTIARY), id, { folder: folder.id });
+        // "Compendium.<package>.<pack>.Actor.<id>": the SRD bestiary, or a module's compendium (a fixed creature)
+        const parts = String(g.uuid).split(".");
+        const id = parts.at(-1), packId = parts.slice(1, -2).join(".");
+        actor = await game.actors.importFromCompendium(game.packs.get(packId) ?? game.packs.get(BESTIARY), id, { folder: folder.id });
       }
     }
     if (actor) out.push({ actor, count: Math.max(1, num(g.count, 1)) });

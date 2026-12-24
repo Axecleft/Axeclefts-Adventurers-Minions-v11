@@ -78,7 +78,7 @@ export class EncounterWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry
     super(...args);
     const saved = store.get();
     const party = partyMembers();
-    this.o = { difficulty: "mix", el: 1, climate: "", terrain: "", type: "", count: 5, world: true, hidden: true, ...(saved ?? {}), party };
+    this.o = { difficulty: "mix", el: 1, climate: "", terrain: "", type: "", count: 5, world: true, packs: true, hidden: true, ...(saved ?? {}), party };
     // Levels typed in and members left out are remembered for the same characters; added members are kept
     for (const p of party) { const s = saved?.party?.find((x) => x.id === p.id); if (s) { p.on = s.on !== false; if (num(s.level) > 0 && s.typed) { p.level = num(s.level); p.typed = true; } } }
     for (const s of saved?.party ?? []) if (!s.id) party.push(s);
@@ -134,6 +134,7 @@ export class EncounterWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry
     <fieldset><legend><i class="fas fa-gear"></i> ${H("Options")}</legend>
       <div class="form-group"><label>${H("Suggestions")}</label><input type="number" min="1" max="12" data-on="set" data-k="count" value="${esc(o.count)}"></div>
       <label class="checkbox"><input type="checkbox" data-on="set" data-k="world"${o.world ? " checked" : ""}> ${H("Include this world's NPCs (with a CR)")}</label><br>
+      <label class="checkbox" title="${H("The creatures with a CR in the Actor compendiums of your modules and world (Shared Data…). One with the same name as an SRD creature takes its place (Prefer your own creatures, in A&M's settings).")}"><input type="checkbox" data-on="set" data-k="packs"${o.packs !== false ? " checked" : ""}> ${H("Include your creature compendiums")}</label><br>
       <label class="checkbox"><input type="checkbox" data-on="set" data-k="hidden"${o.hidden ? " checked" : ""}> ${H("Place tokens hidden")}</label>
     </fieldset>`;
   }
@@ -148,7 +149,7 @@ export class EncounterWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry
     const tr = treasureLine(e);
     return `<div class="en-card${kept ? " kept" : ""}">
       <header><h3>${H("EL {el}", { el: e.el })}${e.label ? ` · ${esc(cap(e.label))}` : ""}</h3><span class="diff" style="background:${DIFF_COLOR[e.difficulty] ?? "#666"}">${H(DIFFICULTY[e.difficulty] ?? e.difficulty)}</span></header>
-      ${e.groups.map((g) => `<div class="grp"><img src="${esc(g.img || MYSTERY)}" alt=""><span>${g.count} ×</span> <a data-act="open" data-uuid="${esc(g.uuid)}">${esc(g.name)}</a> <span class="meta">${H("CR {cr}", { cr: crText(g.cr) })}${g.source === "world" ? ` · ${H("this world")}` : ""}</span></div>`).join("")}
+      ${e.groups.map((g) => `<div class="grp"><img src="${esc(g.img || MYSTERY)}" alt=""><span>${g.count} ×</span> <a data-act="open" data-uuid="${esc(g.uuid)}">${esc(g.name)}</a> <span class="meta">${H("CR {cr}", { cr: crText(g.cr) })}${g.source === "world" ? ` · ${H("this world")}` : g.source === "compendium" ? ` · ${esc(game.packs.get(String(g.uuid).split(".").slice(1, -2).join("."))?.metadata?.label ?? "")}` : ""}</span></div>`).join("")}
       ${e.notes?.length ? `<p class="meta">${H("Their organization also has: {list}", { list: e.notes.join("; ") })}</p>` : ""}
       ${e.org ? `<p class="meta"><strong>${H("Organization")}:</strong> ${esc(e.org)}</p>` : ""}
       ${e.env ? `<p class="meta"><strong>${H("Environment")}:</strong> ${esc(e.env)}</p>` : ""}
@@ -193,7 +194,7 @@ export class EncounterWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry
     async suggest() {
       if (!this.levels().length) return ui.notifications?.warn(t("Add at least one character to the party."));
       await this.working(t("Finding encounters…"), async () => {
-        this.pool = await loadEncounterPool({ world: !!this.o.world });
+        this.pool = await loadEncounterPool({ world: !!this.o.world, packs: this.o.packs !== false });
         const keep = this.list.filter((e) => this.kept.has(e.key));
         const count = Math.max(1, Math.min(12, num(this.o.count, 5)));
         this.list = suggestEncounters(this.pool, { levels: this.levels(), difficulty: this.o.difficulty, el: this.o.el, climate: this.o.climate, terrain: this.o.terrain, type: this.o.type, count, keep }, rng(Date.now()));

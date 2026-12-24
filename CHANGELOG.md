@@ -1,4 +1,8 @@
 # Changelog
+## 1.11.4.1
+- **Prefer your own creatures** (new setting, on by default): in random encounters and random creatures, a creature of yours (this world's NPCs, or an Actor compendium such as Shared Data's) with the same name as an SRD creature takes its place, with the same chance to be rolled, and it is the one imported. Your creatures with new names are added beside the SRD's. The encounter generator can include your compendiums' creatures, and the Disabled Entries page (list "creatures") leaves a creature out.
+- **Safer edits** (suggested by Seph): racial Hit Dice, template classes and minion classes that aren't in D35E's level records stay on the actor as they are. A&M won't apply an edit when a class it doesn't know would lose its levels (D35E's level-up progression would set it to 0), and it warns when D35E's level records don't match the class levels.
+- **Maintenance only.** This is the Foundry v11 / D35E 2.4.3 version. It gets bug fixes but no new features; new development happens in the Foundry v14 / D35E 3.2 version.
 ## 1.11.3.2
 - **Poison** (Monster Abilities compendium) has an **Apply Poison** action that puts D35E's *Poisoned* common buff on the target.
 - French: "Gains" is now *Acquis*. Spotted by Gilgalad.

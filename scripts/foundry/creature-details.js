@@ -16,6 +16,8 @@ export function registerCreatureDetailsList() {
   if (!L?.registerList) return console.warn("A&M | the Creature Details list needs Axecleft's Tools 9.77 or later; the SRD's details are used.");
   L.registerList({
     ...DETAILS_LIST, page: /*t*/"Creature Details", label: /*t*/"Creature", order: 20,
+    // Disabled Entries: "creatures" leaves a creature out of random encounters (SRD or yours)
+    scopes: [["creatures", /*t*/"Creatures (random encounters)"]],
     intro: /*t*/"The environment and organization the Creature Builder gives a creature. It fills them from the SRD (in your language when the module's translation has them); a row here, by the creature's name, is used instead: your own wording, a translation, or a homebrew creature's.",
     help: {
       name: /*t*/"the creature's name, in English (Ice Mephit) or as your world shows it.",

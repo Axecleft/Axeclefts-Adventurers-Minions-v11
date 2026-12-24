@@ -1,4 +1,7 @@
 # Axecleft's Adventurers and Minions
+
+> **Maintenance only:** This is the Foundry v11 / D35E 2.4.3 version. It gets bug fixes but no new features. New development happens in the Foundry v14 / D35E 3.2 version.
+
 Complete D35E (D&D 3.5) characters and NPCs for Foundry VTT, part of Axecleft's Tool Suite (this copy: Foundry v11, D35E 2.4.3; the Foundry v13–v14 copy is Axecleft's Adventurers and Minions). Version 1.11.2.1 is a new module from the ground up and replaces the first Adventurers and Minions (1.14.1.0 and earlier: the Ability and Class Assigners), whose jobs Build and Edit now do.
 
 Open it from the **Axecleft's Tools** menu (**Adventurers and Minions**), **Build a character** at the top of the Actors directory, or the A&M button in the token controls (which edits the selected token's actor). The start page lists the characters you made or edited lately.

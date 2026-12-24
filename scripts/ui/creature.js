@@ -17,7 +17,7 @@ import {
 } from "../core/creature.js";
 import {
   loadCreatureCatalog, typeEntry, componentData, entryFrom, readCreature, writeCreature, preview, kindOf,
-  saveHomebrew, ensureHomebrew, blankComponent, homebrewPack, seedType, srdInfo, fillFromSrd, loadPatterns, lycanAnimals, LYCAN_PRESETS,
+  saveHomebrew, ensureHomebrew, blankComponent, homebrewPack, seedType, srdInfo, fillFromSrd, loadPatterns, loadRollPatterns, lycanAnimals, LYCAN_PRESETS,
 } from "../foundry/creature.js";
 import { rollCreature, rng, CLIMATES, TERRAINS, CLIMATE_LABEL, TERRAIN_LABEL } from "../core/random-creature.js";
 import { openDetailsPage } from "../foundry/creature-details.js";
@@ -592,7 +592,7 @@ export class CreatureWindow extends (globalThis.AxecleftTools?.AppV2 ?? foundry.
   /** Roll a random creature with this.rnd and open it on Basics. */
   async roll() {
     const ok = await this.working(t("Rolling a creature…"), async () => {
-      const pats = await loadPatterns();
+      const pats = await loadRollPatterns(this.cat);
       const x = rollCreature(pats, this.cat?.similar ?? [], { ...this.rnd, seed: Math.floor(Math.random() * 2 ** 31) }, (type) => typeEntry(this.cat, type), t);
       if (!x) throw new Error(t("No SRD creature fits that: try fewer choices."));
       const c = x.plan;

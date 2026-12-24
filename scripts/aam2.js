@@ -112,6 +112,10 @@ Hooks.once("init", () => {
     name: /*t*/"Non-SRD spells per caster level", hint: /*t*/"Clerics, druids, paladins, rangers and adepts get every SRD spell they can cast, plus this many spells from other compendiums for each caster level, at each spell level they can cast. Above 0, spellbooks and spells known also get the odd non-SRD spell. 0: SRD spells only. With the Treasure Generator (Armory, Curios or Gemstones), its Generation setting Rare spells (% of NPC spells) is used instead.",
     scope: "world", config: true, type: Number, default: 1,
   });
+  game.settings.register(MOD, "preferOwnCreatures", {
+    name: /*t*/"Prefer your own creatures", hint: /*t*/"Random encounters: a creature of this world or of your creature compendiums (Shared Data…) with the same name as an SRD creature takes its place, with the same chance to be rolled, and it is the one imported. Off: both are offered. To leave a creature out, add it to the Disabled Entries page (list: creatures).",
+    scope: "world", config: true, type: Boolean, default: true,
+  });
   game.settings.register(MOD, "backupBeforeEdit", {
     name: /*t*/"Copy before an edit", hint: /*t*/"Edit an actor makes a copy of it first, in the folder A&M backups (it can be turned off on Review for one edit).",
     scope: "world", config: true, type: Boolean, default: true,
